@@ -8,7 +8,7 @@ export interface StorageAdapter {
   resetWorkspace(): Promise<CommandWorkspaceState>;
 }
 
-const DB_NAME = 'yantra_command_db_v1_6';
+const DB_NAME = 'yantra_command_db_v1_7';
 const STORE_NAME = 'workspace';
 const STATE_KEY = 'canonical_state';
 

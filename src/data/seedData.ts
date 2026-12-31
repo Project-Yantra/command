@@ -1,6 +1,6 @@
 import { CommandWorkspaceState, SdkTile } from '../types/command';
 
-export const APP_VERSION = 'v1.6.0';
+export const APP_VERSION = 'v1.7.0';
 
 export const GLOBAL_SDK_TILES: SdkTile[] = [
   {

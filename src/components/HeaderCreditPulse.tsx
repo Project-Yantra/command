@@ -11,6 +11,7 @@ import {
   RefreshCw,
   Download,
   Upload,
+  Radar,
 } from 'lucide-react';
 
 interface HeaderCreditPulseProps {
@@ -18,6 +19,9 @@ interface HeaderCreditPulseProps {
   isOffline: boolean;
   flightModeSimulated: boolean;
   pendingSyncCount: number;
+  inFlightCount: number;
+  isLiveOpsOpen: boolean;
+  onOpenLiveOps: () => void;
   onToggleFlightMode: () => void;
   onSyncNow: () => void;
   onExportBackup: () => void;
@@ -33,6 +37,9 @@ export const HeaderCreditPulse: React.FC<HeaderCreditPulseProps> = ({
   isOffline,
   flightModeSimulated,
   pendingSyncCount,
+  inFlightCount,
+  isLiveOpsOpen,
+  onOpenLiveOps,
   onToggleFlightMode,
   onSyncNow,
   onExportBackup,
@@ -77,6 +84,21 @@ export const HeaderCreditPulse: React.FC<HeaderCreditPulseProps> = ({
         </button>
 
         <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
+          <button
+            onClick={onOpenLiveOps}
+            className={`inline-flex items-center gap-1.5 rounded border px-2.5 py-1.5 font-telemetry text-[10px] font-bold uppercase transition ${
+              isLiveOpsOpen
+                ? 'border-agni bg-agni text-shweta'
+                : inFlightCount > 0
+                ? 'border-agni bg-agni/10 text-agni'
+                : 'border-rudraksha/25 bg-shweta text-masi hover:border-sage'
+            }`}
+            title="Open Live Operations Floor (Agent Radar & Flight Tracker)"
+          >
+            <Radar className={`h-3.5 w-3.5 ${inFlightCount > 0 ? 'animate-pulse' : ''}`} />
+            <span>{inFlightCount > 0 ? `Live Ops (${inFlightCount})` : 'Live Ops'}</span>
+          </button>
+
           <button
             onClick={onToggleFlightMode}
             className={`inline-flex items-center gap-1.5 rounded border px-2.5 py-1.5 font-telemetry text-[10px] font-bold uppercase transition ${

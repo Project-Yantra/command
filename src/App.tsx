@@ -29,6 +29,8 @@ import { ResultsTelemetryTab } from './components/ResultsTelemetryTab';
 import { SdkPalette } from './components/SdkPalette';
 import { RetrofitWizardModal } from './components/RetrofitWizardModal';
 import { NewProjectModal } from './components/NewProjectModal';
+import { LiveOpsFloor } from './components/LiveOpsFloor';
+import { createFlightFromJob, FlightTelemetry, totalRouteDuration } from './utils/flightSimulator';
 import { AboutModal } from './components/AboutModal';
 import { QuickGuideModal } from './components/QuickGuideModal';
 import { ArrowLeft, Lock, Package, RotateCcw } from 'lucide-react';
@@ -49,6 +51,10 @@ export default function App() {
   const [showMudraAlert, setShowMudraAlert] = useState(false);
   const [browserOffline, setBrowserOffline] = useState(!navigator.onLine);
   const [flightModeSimulated, setFlightModeSimulated] = useState(false);
+  const [showLiveOps, setShowLiveOps] = useState(false);
+  const [selectedFlightJobId, setSelectedFlightJobId] = useState<string | null>(null);
+  const [simSpeed, setSimSpeed] = useState<1 | 2>(1);
+  const [flights, setFlights] = useState<Record<string, FlightTelemetry>>({});
 
   const isOffline = browserOffline || flightModeSimulated;
 
@@ -76,6 +82,140 @@ export default function App() {
     }
   }, [state, loaded]);
 
+
+  // Ensure every JobRecord has a corresponding FlightTelemetry entry
+  useEffect(() => {
+    setFlights((prev) => {
+      let changed = false;
+      const next = { ...prev };
+      state.jobs.forEach((job, idx) => {
+        if (!next[job.id]) {
+          next[job.id] = createFlightFromJob(job, idx);
+          changed = true;
+        }
+      });
+      return changed ? next : prev;
+    });
+  }, [state.jobs]);
+
+  // Simulation heartbeat (advances IN_FLIGHT agents, enforces Safe Sequential repo locks, and lands finished jobs)
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      setFlights((prev) => {
+        const entries = Object.values(prev);
+        const hasActive = entries.some((f) => f.status === 'IN_FLIGHT' || f.status === 'HOLDING');
+        if (!hasActive) return prev;
+
+        const next: Record<string, FlightTelemetry> = { ...prev };
+        const newlyLandedIds: string[] = [];
+        const tickSec = 0.5 * simSpeed;
+
+        // Track which Safe Sequential projects currently have an IN_FLIGHT job
+        const activeByProject = new Map<string, string>();
+        Object.values(next).forEach((f) => {
+          if (f.status === 'IN_FLIGHT') {
+            activeByProject.set(f.projectId, f.jobId);
+          }
+        });
+
+        // Release HOLDING flights whose project lock is now free
+        Object.values(next).forEach((f) => {
+          if (f.status === 'HOLDING' && !activeByProject.has(f.projectId)) {
+            const job = state.jobs.find((j) => j.id === f.jobId);
+            const ts = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+            next[f.jobId] = {
+              ...f,
+              status: 'IN_FLIGHT',
+              holdingReason: undefined,
+              logs: [
+                ...f.logs,
+                {
+                  ts,
+                  step: f.waypoints[f.currentStepIndex].shortLabel,
+                  text: job
+                    ? `Repo lock cleared — launched ${job.id}: ${f.waypoints[f.currentStepIndex].logMessage(job)}`
+                    : 'Repo lock cleared — flight launched.',
+                },
+              ],
+            };
+            activeByProject.set(f.projectId, f.jobId);
+          }
+        });
+
+        // Advance IN_FLIGHT flights
+        Object.values(next).forEach((f) => {
+          if (f.status !== 'IN_FLIGHT') return;
+          const job = state.jobs.find((j) => j.id === f.jobId);
+          const wp = f.waypoints[f.currentStepIndex];
+          const nextElapsed = f.elapsedSec + tickSec;
+          const stepIncPct = (tickSec / wp.durationSec) * 100;
+          const nextPct = f.stepProgressPct + stepIncPct;
+          const totalDur = totalRouteDuration(f.waypoints);
+          const remainingTotal = Math.max(0, totalDur - nextElapsed);
+          const ts = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+
+          if (nextPct >= 100) {
+            const completedDurations = { ...f.completedStepDurations, [f.currentStepIndex]: wp.durationSec };
+            const nextStepIdx = f.currentStepIndex + 1;
+            if (nextStepIdx >= f.waypoints.length) {
+              next[f.jobId] = {
+                ...f,
+                status: 'LANDED',
+                stepProgressPct: 100,
+                elapsedSec: totalDur,
+                etaSec: 0,
+                radarRadiusPct: 14,
+                completedStepDurations: completedDurations,
+                logs: [
+                  ...f.logs,
+                  { ts, step: 'Landed', text: `Flight ${f.jobId} landed cleanly. Register & Artifacts updated.` },
+                ],
+              };
+              newlyLandedIds.push(f.jobId);
+            } else {
+              const nextWp = f.waypoints[nextStepIdx];
+              const progressFrac = nextStepIdx / Math.max(1, f.waypoints.length - 1);
+              next[f.jobId] = {
+                ...f,
+                currentStepIndex: nextStepIdx,
+                stepProgressPct: 0,
+                elapsedSec: nextElapsed,
+                etaSec: remainingTotal,
+                radarRadiusPct: Math.max(18, Math.round(82 - progressFrac * 64)),
+                completedStepDurations: completedDurations,
+                logs: [
+                  ...f.logs,
+                  {
+                    ts,
+                    step: nextWp.shortLabel,
+                    text: job ? nextWp.logMessage(job) : `Entering ${nextWp.label}.`,
+                  },
+                ],
+              };
+            }
+          } else {
+            next[f.jobId] = {
+              ...f,
+              stepProgressPct: nextPct,
+              elapsedSec: nextElapsed,
+              etaSec: remainingTotal,
+            };
+          }
+        });
+
+        if (newlyLandedIds.length > 0) {
+          window.setTimeout(() => {
+            newlyLandedIds.forEach((id) => handleMarkJobCompleted(id));
+          }, 0);
+        }
+
+        return next;
+      });
+    }, 500);
+
+    return () => window.clearInterval(timer);
+  }, [simSpeed, state.jobs]);
+
   const activeProject = state.projects.find((p) => p.id === activeProjectId) || null;
   const projectDiscussions = activeProject
     ? state.discussions.filter((d) => d.projectId === activeProject.id)
@@ -92,7 +232,170 @@ export default function App() {
     }));
   };
 
+
+  const inFlightCount = Object.values(flights).filter((f) => f.status === 'IN_FLIGHT').length;
+
+  const handleLaunchJob = (jobId: string) => {
+    const job = state.jobs.find((j) => j.id === jobId);
+    if (!job) return;
+    const project = state.projects.find((p) => p.id === job.projectId);
+    const ts = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+
+    setFlights((prev) => {
+      const existing = prev[jobId] || createFlightFromJob(job, 0);
+      const blocker =
+        project?.repoLockMode === 'SAFE_SEQUENTIAL'
+          ? Object.values(prev).find(
+              (f) => f.projectId === job.projectId && f.jobId !== jobId && f.status === 'IN_FLIGHT'
+            )
+          : undefined;
+
+      if (blocker) {
+        return {
+          ...prev,
+          [jobId]: {
+            ...existing,
+            status: 'HOLDING',
+            holdingReason: `Safe Sequential Repo Lock: Waiting for ${blocker.jobId}`,
+            logs: [
+              ...existing.logs,
+              { ts, step: 'Holding', text: `Holding at gate — waiting for ${blocker.jobId} on ${project?.name}.` },
+            ],
+          },
+        };
+      }
+
+      return {
+        ...prev,
+        [jobId]: {
+          ...existing,
+          status: 'IN_FLIGHT',
+          holdingReason: undefined,
+          logs: [
+            ...existing.logs,
+            {
+              ts,
+              step: existing.waypoints[existing.currentStepIndex].shortLabel,
+              text: existing.waypoints[existing.currentStepIndex].logMessage(job),
+            },
+          ],
+        },
+      };
+    });
+    setSelectedFlightJobId(jobId);
+  };
+
+  const handlePauseResumeJob = (jobId: string) => {
+    setFlights((prev) => {
+      const f = prev[jobId];
+      if (!f) return prev;
+      const nextStatus = f.status === 'PAUSED' ? 'IN_FLIGHT' : 'PAUSED';
+      return { ...prev, [jobId]: { ...f, status: nextStatus } };
+    });
+  };
+
+  const handleAbortJob = (jobId: string) => {
+    setFlights((prev) => {
+      const f = prev[jobId];
+      if (!f) return prev;
+      const ts = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+      return {
+        ...prev,
+        [jobId]: {
+          ...f,
+          status: 'ABORTED',
+          etaSec: 0,
+          logs: [...f.logs, { ts, step: 'Aborted', text: 'Flight aborted by dispatcher.' }],
+        },
+      };
+    });
+  };
+
+  const handleRunParallelDrill = () => {
+    const baseNum = 50 + state.jobs.length;
+    const drillJobs = [
+      {
+        id: `JOB-0${baseNum}`,
+        projectId: 'anchor',
+        title: 'Voice-stall watchdog + Anvaya sync PR',
+        objective: '12s silent-stall watchdog + Anvaya storage adapter',
+        assignedRegisterCodes: ['BUG-01'],
+        complexityTier: 'T2' as const,
+        route: 'ULTRA_QUEUE' as const,
+        agentLabel: 'Antigravity Coding Agent',
+        modelLabel: 'Antigravity Ultra 5x Sub ($0 API)',
+        zdrEnforced: false,
+        status: 'QUEUED' as const,
+        estimatedCostUsd: 0.0,
+        tokensSaved: 52000,
+        attachedTileIds: ['anvaya-sync'],
+        bundledRetrofitSeam: 'anvaya.storage',
+        runPacketMd: '# Drill Packet — Anchor AGY Coding',
+        createdAt: 'Now',
+      },
+      {
+        id: `JOB-0${baseNum + 1}`,
+        projectId: 'sanchaya',
+        title: 'iPadOS share-sheet label & table fix',
+        objective: 'Tweak share-sheet copy and table parser',
+        assignedRegisterCodes: ['FEAT-01'],
+        complexityTier: 'T1' as const,
+        route: 'GOOGLE_DIRECT' as const,
+        agentLabel: 'Direct Kosh LLM Dispatch',
+        modelLabel: 'Gemini 3.5 Flash-Lite (Direct)',
+        zdrEnforced: false,
+        status: 'QUEUED' as const,
+        estimatedCostUsd: 0.01,
+        tokensSaved: 18000,
+        attachedTileIds: ['yantra-ui'],
+        runPacketMd: '# Drill Packet — Sanchaya Flash-Lite',
+        createdAt: 'Now',
+      },
+      {
+        id: `JOB-0${baseNum + 2}`,
+        projectId: 'akriti',
+        title: 'Compile Ākṛti Monograph PDF (0-drift)',
+        objective: 'Typst PDF build on 7 GB RAM GitHub Actions runner',
+        assignedRegisterCodes: [],
+        complexityTier: 'T0' as const,
+        route: 'GH_ACTIONS' as const,
+        agentLabel: 'Yantra PDF & Style Compiler',
+        modelLabel: 'No LLM (Deterministic Compiler)',
+        zdrEnforced: false,
+        status: 'QUEUED' as const,
+        estimatedCostUsd: 0.0,
+        tokensSaved: 38000,
+        attachedTileIds: ['yantra-pdf'],
+        runPacketMd: '# Drill Packet — Akriti GH Actions',
+        createdAt: 'Now',
+      },
+    ];
+
+    setState((prev) => ({
+      ...prev,
+      jobs: [...drillJobs, ...prev.jobs],
+    }));
+
+    const ts = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+    setFlights((prev) => {
+      const next = { ...prev };
+      drillJobs.forEach((job, idx) => {
+        const fl = createFlightFromJob(job, idx);
+        fl.status = 'IN_FLIGHT';
+        fl.logs.push({
+          ts,
+          step: fl.waypoints[0].shortLabel,
+          text: fl.waypoints[0].logMessage(job),
+        });
+        next[job.id] = fl;
+      });
+      return next;
+    });
+    setSelectedFlightJobId(drillJobs[0].id);
+  };
+
   const selectProject = (projectId: string, initialTab: ProjectTab = 'BRIEF') => {
+    setShowLiveOps(false);
     setActiveProjectId(projectId);
     setActiveTab(initialTab);
     const first = state.discussions.find((d) => d.projectId === projectId);
@@ -368,11 +671,17 @@ export default function App() {
         isOffline={isOffline}
         flightModeSimulated={flightModeSimulated}
         pendingSyncCount={pendingSyncCount}
+        inFlightCount={inFlightCount}
+        isLiveOpsOpen={showLiveOps}
+        onOpenLiveOps={() => setShowLiveOps((v) => !v)}
         onToggleFlightMode={() => setFlightModeSimulated((v) => !v)}
         onSyncNow={handleSyncNow}
         onExportBackup={handleExportBackup}
         onImportBackup={handleImportBackup}
-        onGoHome={() => setActiveProjectId(null)}
+        onGoHome={() => {
+          setShowLiveOps(false);
+          setActiveProjectId(null);
+        }}
         onOpenAbout={() => setShowAbout(true)}
         onOpenGuide={() => setShowGuide(true)}
         onToggleMudraBanner={() => setShowMudraAlert((v) => !v)}
@@ -390,7 +699,25 @@ export default function App() {
         </div>
       )}
 
-      {!activeProject ? (
+      {showLiveOps ? (
+        <div className="flex-1">
+          <LiveOpsFloor
+            projects={state.projects}
+            jobs={state.jobs}
+            flights={flights}
+            selectedJobId={selectedFlightJobId}
+            simSpeed={simSpeed}
+            onSelectJob={setSelectedFlightJobId}
+            onToggleSpeed={() => setSimSpeed((s) => (s === 1 ? 2 : 1))}
+            onRunParallelDrill={handleRunParallelDrill}
+            onLaunchJob={handleLaunchJob}
+            onPauseResumeJob={handlePauseResumeJob}
+            onAbortJob={handleAbortJob}
+            onBackToDashboard={() => setShowLiveOps(false)}
+            onOpenProject={(id) => selectProject(id, 'RESULTS')}
+          />
+        </div>
+      ) : !activeProject ? (
         <div className="flex-1">
           <ProjectHub
             projects={state.projects}
