@@ -11,6 +11,8 @@ import {
   Cpu,
   Plane,
   CloudOff,
+  FolderPlus,
+  AlertCircle,
 } from 'lucide-react';
 
 interface ProjectHubProps {
@@ -21,6 +23,9 @@ interface ProjectHubProps {
   lastFlightCacheAt: string | null;
   onCacheForFlight: () => void;
   onSelectProject: (projectId: string) => void;
+  onJumpToRegister: (projectId: string) => void;
+  onJumpToResults: (projectId: string) => void;
+  onOpenNewProject: () => void;
   onOpenRetrofit: () => void;
 }
 
@@ -39,6 +44,9 @@ export const ProjectHub: React.FC<ProjectHubProps> = ({
   lastFlightCacheAt,
   onCacheForFlight,
   onSelectProject,
+  onJumpToRegister,
+  onJumpToResults,
+  onOpenNewProject,
   onOpenRetrofit,
 }) => {
   const remaining = Math.max(
@@ -47,6 +55,18 @@ export const ProjectHub: React.FC<ProjectHubProps> = ({
   );
   const activeJobs = jobs.filter((j) => j.status === 'QUEUED' || j.status === 'RUNNING');
   const pendingSyncJobs = jobs.filter((j) => j.status === 'PENDING_SYNC');
+
+  // Global Open-Items Rollup (prioritising BUGs first, then FEAT/REQ)
+  const globalOpenItems = projects
+    .flatMap((p) =>
+      p.register
+        .filter((r) => r.status !== 'CLOSED')
+        .map((r) => ({ projectId: p.id, projectName: p.name, item: r }))
+    )
+    .sort((a, b) => {
+      const rank = (k: string) => (k === 'BUG' ? 0 : k === 'FEAT' ? 1 : 2);
+      return rank(a.item.kind) - rank(b.item.kind);
+    });
 
   return (
     <main className="mx-auto max-w-6xl space-y-5 px-4 py-5">
@@ -70,6 +90,13 @@ export const ProjectHub: React.FC<ProjectHubProps> = ({
             >
               <Plane className="h-3.5 w-3.5" />
               Cache for Flight
+            </button>
+            <button
+              onClick={onOpenNewProject}
+              className="inline-flex items-center gap-1.5 rounded bg-sage px-3.5 py-2 font-telemetry text-xs font-bold uppercase tracking-wider text-shweta shadow-sm transition hover:opacity-90"
+            >
+              <FolderPlus className="h-3.5 w-3.5" />
+              + New Project
             </button>
             <button
               onClick={onOpenRetrofit}
@@ -116,7 +143,8 @@ export const ProjectHub: React.FC<ProjectHubProps> = ({
               {(mudra.tokensSavedTotal / 1000).toFixed(0)}k
             </div>
             <div className="font-telemetry text-[10px] text-rudraksha">
-              {activeJobs.length} queued{pendingSyncJobs.length > 0 ? ` • ${pendingSyncJobs.length} offline` : ''}
+              {activeJobs.length} queued
+              {pendingSyncJobs.length > 0 ? ` • ${pendingSyncJobs.length} offline` : ''}
             </div>
           </div>
         </div>
@@ -146,6 +174,72 @@ export const ProjectHub: React.FC<ProjectHubProps> = ({
           )}
         </div>
       </section>
+
+      {/* Global Open-Items & Pending Sync Rollup Strip */}
+      {(globalOpenItems.length > 0 || pendingSyncJobs.length > 0) && (
+        <section className="rounded-lg border border-gold/50 bg-shweta p-3.5 shadow-sm">
+          <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+            <span className="inline-flex items-center gap-1.5 font-telemetry text-[10px] font-bold uppercase tracking-widest text-rudraksha">
+              <AlertCircle className="h-3.5 w-3.5 text-agni" />
+              Attention Across Portfolio ({globalOpenItems.length} Open Register • {pendingSyncJobs.length} Pending Sync)
+            </span>
+          </div>
+
+          <div className="space-y-1.5">
+            {pendingSyncJobs.map((j) => (
+              <div
+                key={j.id}
+                className="flex flex-wrap items-center justify-between gap-2 rounded border border-agni/35 bg-agni/5 px-3 py-1.5 text-xs"
+              >
+                <div className="flex min-w-0 flex-wrap items-center gap-2">
+                  <span className="rounded bg-agni px-1.5 py-0.5 font-telemetry text-[9px] font-bold text-shweta">
+                    PENDING SYNC
+                  </span>
+                  <span className="font-telemetry text-[10px] font-bold uppercase text-rudraksha">
+                    {j.projectId}
+                  </span>
+                  <span className="truncate font-medium text-masi">{j.title}</span>
+                </div>
+                <button
+                  onClick={() => onJumpToResults(j.projectId)}
+                  className="shrink-0 font-telemetry text-[10px] font-bold text-agni hover:underline"
+                >
+                  Open Results →
+                </button>
+              </div>
+            ))}
+
+            {globalOpenItems.slice(0, 4).map(({ projectId, projectName, item }) => (
+              <div
+                key={item.id}
+                className="flex flex-wrap items-center justify-between gap-2 rounded border border-rudraksha/15 bg-vibhuti/45 px-3 py-1.5 text-xs"
+              >
+                <div className="flex min-w-0 flex-wrap items-center gap-2">
+                  <span
+                    className={`rounded px-1.5 py-0.5 font-telemetry text-[9px] font-bold ${
+                      item.kind === 'BUG'
+                        ? 'bg-agni/15 text-agni'
+                        : 'bg-gold/25 text-masi'
+                    }`}
+                  >
+                    {item.code}
+                  </span>
+                  <span className="font-telemetry text-[10px] font-bold uppercase text-rudraksha">
+                    {projectName}
+                  </span>
+                  <span className="truncate text-masi">{item.title}</span>
+                </div>
+                <button
+                  onClick={() => onJumpToRegister(projectId)}
+                  className="shrink-0 font-telemetry text-[10px] font-bold text-sage hover:underline"
+                >
+                  Open Register →
+                </button>
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
 
       {/* Portfolio Project Grid */}
       <section>
@@ -184,7 +278,7 @@ export const ProjectHub: React.FC<ProjectHubProps> = ({
                           {pPendingSync} PENDING SYNC
                         </span>
                       ) : pQueued > 0 ? (
-                        <span className="inline-flex items-center gap-1 rounded bg-gold/25 px-2 py-0.5 font-telemetry text-[9px] font-bold uppercase text-masi border border-gold/50">
+                        <span className="inline-flex items-center gap-1 rounded border border-gold/50 bg-gold/25 px-2 py-0.5 font-telemetry text-[9px] font-bold uppercase text-masi">
                           <Clock className="h-3 w-3 text-agni" />
                           {pQueued} IN QUEUE
                         </span>
@@ -206,7 +300,7 @@ export const ProjectHub: React.FC<ProjectHubProps> = ({
                       {pDisc.length} threads
                     </span>
                     {openRegister > 0 ? (
-                      <span className="inline-flex items-center gap-1 text-agni font-bold">
+                      <span className="inline-flex items-center gap-1 font-bold text-agni">
                         <Bug className="h-3.5 w-3.5" />
                         {openRegister} open
                       </span>

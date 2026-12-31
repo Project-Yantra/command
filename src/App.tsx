@@ -28,6 +28,7 @@ import { JobSheetTab } from './components/JobSheetTab';
 import { ResultsTelemetryTab } from './components/ResultsTelemetryTab';
 import { SdkPalette } from './components/SdkPalette';
 import { RetrofitWizardModal } from './components/RetrofitWizardModal';
+import { NewProjectModal } from './components/NewProjectModal';
 import { AboutModal } from './components/AboutModal';
 import { QuickGuideModal } from './components/QuickGuideModal';
 import { ArrowLeft, Lock, Package, RotateCcw } from 'lucide-react';
@@ -42,6 +43,7 @@ export default function App() {
   const [activeThreadId, setActiveThreadId] = useState<string | null>(null);
   const [sdkDrawerOpen, setSdkDrawerOpen] = useState(false);
   const [showRetrofit, setShowRetrofit] = useState(false);
+  const [showNewProject, setShowNewProject] = useState(false);
   const [showAbout, setShowAbout] = useState(false);
   const [showGuide, setShowGuide] = useState(false);
   const [showMudraAlert, setShowMudraAlert] = useState(false);
@@ -90,9 +92,9 @@ export default function App() {
     }));
   };
 
-  const selectProject = (projectId: string) => {
+  const selectProject = (projectId: string, initialTab: ProjectTab = 'BRIEF') => {
     setActiveProjectId(projectId);
-    setActiveTab('BRIEF');
+    setActiveTab(initialTab);
     const first = state.discussions.find((d) => d.projectId === projectId);
     setActiveThreadId(first?.id ?? null);
   };
@@ -108,6 +110,36 @@ export default function App() {
     }
     const stamp = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
     setState((prev) => ({ ...prev, lastFlightCacheAt: `Today, ${stamp}` }));
+  };
+
+
+  const handleExportBackup = () => {
+    const json = JSON.stringify(state, null, 2);
+    const blob = new Blob([json], { type: 'application/json;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `yantra-command-backup-${new Date().toISOString().slice(0, 10)}.json`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  const handleImportBackup = (file: File) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      try {
+        const parsed = JSON.parse(String(reader.result)) as CommandWorkspaceState;
+        if (parsed && Array.isArray(parsed.projects) && parsed.mudra) {
+          setState(parsed);
+          setActiveProjectId(null);
+        } else {
+          window.alert('Invalid Yantra Command backup file.');
+        }
+      } catch {
+        window.alert('Could not parse backup JSON file.');
+      }
+    };
+    reader.readAsText(file);
   };
 
   const handleSyncNow = () => {
@@ -338,6 +370,8 @@ export default function App() {
         pendingSyncCount={pendingSyncCount}
         onToggleFlightMode={() => setFlightModeSimulated((v) => !v)}
         onSyncNow={handleSyncNow}
+        onExportBackup={handleExportBackup}
+        onImportBackup={handleImportBackup}
         onGoHome={() => setActiveProjectId(null)}
         onOpenAbout={() => setShowAbout(true)}
         onOpenGuide={() => setShowGuide(true)}
@@ -365,7 +399,10 @@ export default function App() {
             mudra={state.mudra}
             lastFlightCacheAt={state.lastFlightCacheAt}
             onCacheForFlight={handleCacheForFlight}
-            onSelectProject={selectProject}
+            onSelectProject={(id) => selectProject(id, 'BRIEF')}
+            onJumpToRegister={(id) => selectProject(id, 'REGISTER')}
+            onJumpToResults={(id) => selectProject(id, 'RESULTS')}
+            onOpenNewProject={() => setShowNewProject(true)}
             onOpenRetrofit={() => setShowRetrofit(true)}
           />
         </div>
@@ -612,6 +649,16 @@ export default function App() {
             }
           />
         </>
+      )}
+
+      {showNewProject && (
+        <NewProjectModal
+          onClose={() => setShowNewProject(false)}
+          onCreateProject={(newProject) => {
+            setState((prev) => ({ ...prev, projects: [newProject, ...prev.projects] }));
+            selectProject(newProject.id, 'BRIEF');
+          }}
+        />
       )}
 
       {showRetrofit && (

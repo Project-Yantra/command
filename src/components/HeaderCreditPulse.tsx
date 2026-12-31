@@ -1,7 +1,17 @@
-import React from 'react';
+import React, { useRef } from 'react';
 import { MudraState } from '../types/command';
 import { APP_VERSION } from '../data/seedData';
-import { Info, Coins, HelpCircle, Plane, Wifi, WifiOff, RefreshCw } from 'lucide-react';
+import {
+  Info,
+  Coins,
+  HelpCircle,
+  Plane,
+  Wifi,
+  WifiOff,
+  RefreshCw,
+  Download,
+  Upload,
+} from 'lucide-react';
 
 interface HeaderCreditPulseProps {
   mudra: MudraState;
@@ -10,6 +20,8 @@ interface HeaderCreditPulseProps {
   pendingSyncCount: number;
   onToggleFlightMode: () => void;
   onSyncNow: () => void;
+  onExportBackup: () => void;
+  onImportBackup: (file: File) => void;
   onGoHome: () => void;
   onOpenAbout: () => void;
   onOpenGuide: () => void;
@@ -23,11 +35,14 @@ export const HeaderCreditPulse: React.FC<HeaderCreditPulseProps> = ({
   pendingSyncCount,
   onToggleFlightMode,
   onSyncNow,
+  onExportBackup,
+  onImportBackup,
   onGoHome,
   onOpenAbout,
   onOpenGuide,
   onToggleMudraBanner,
 }) => {
+  const importRef = useRef<HTMLInputElement | null>(null);
   const remaining = Math.max(
     0,
     mudra.monthlyUltraCreditUsd - mudra.opsSpentUsd - mudra.runtimeSpentUsd
@@ -62,7 +77,6 @@ export const HeaderCreditPulse: React.FC<HeaderCreditPulseProps> = ({
         </button>
 
         <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
-          {/* Online / Offline + Flight Mode Toggle */}
           <button
             onClick={onToggleFlightMode}
             className={`inline-flex items-center gap-1.5 rounded border px-2.5 py-1.5 font-telemetry text-[10px] font-bold uppercase transition ${
@@ -86,7 +100,6 @@ export const HeaderCreditPulse: React.FC<HeaderCreditPulseProps> = ({
             )}
           </button>
 
-          {/* Sync Now button when offline outbox has pending items and device is online */}
           {pendingSyncCount > 0 && !isOffline && (
             <button
               onClick={onSyncNow}
@@ -111,6 +124,36 @@ export const HeaderCreditPulse: React.FC<HeaderCreditPulseProps> = ({
                 OPS ${mudra.opsSpentUsd.toFixed(2)}/${mudra.opsCapUsd.toFixed(0)} • {(mudra.tokensSavedTotal / 1000).toFixed(0)}k SAVED
               </div>
             </div>
+          </button>
+
+          {/* 1-Tap Workspace Backup / Restore (.json) */}
+          <button
+            onClick={onExportBackup}
+            className="inline-flex items-center gap-1 rounded border border-rudraksha/25 bg-shweta px-2 py-1.5 font-telemetry text-[11px] text-masi hover:bg-vibhuti"
+            title="Export full workspace backup (.json)"
+          >
+            <Download className="h-3.5 w-3.5 text-sage" />
+            <span className="hidden lg:inline">Backup</span>
+          </button>
+
+          <input
+            ref={importRef}
+            type="file"
+            accept=".json,application/json"
+            onChange={(e) => {
+              const f = e.target.files?.[0];
+              if (f) onImportBackup(f);
+              e.target.value = '';
+            }}
+            className="hidden"
+          />
+          <button
+            onClick={() => importRef.current?.click()}
+            className="inline-flex items-center gap-1 rounded border border-rudraksha/25 bg-shweta px-2 py-1.5 font-telemetry text-[11px] text-masi hover:bg-vibhuti"
+            title="Restore workspace from backup (.json)"
+          >
+            <Upload className="h-3.5 w-3.5 text-rudraksha" />
+            <span className="hidden lg:inline">Restore</span>
           </button>
 
           <button
