@@ -1,0 +1,28 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  html, body {
+    font-family: 'EB Garamond', Georgia, serif;
+    background-color: #FAF8F3;
+    color: #1C1E21;
+  }
+}
+
+.font-telemetry {
+  font-family: 'Space Mono', ui-monospace, SFMono-Regular, monospace;
+}
+
+/* Subtle mineral scrollbars */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+::-webkit-scrollbar-track {
+  background: #FAF8F3;
+}
+::-webkit-scrollbar-thumb {
+  background: #5C403344;
+  border-radius: 3px;
+}
