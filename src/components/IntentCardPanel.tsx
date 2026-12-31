@@ -1,13 +1,41 @@
 import React, { useState } from 'react';
-import { Project, ThreadState, WorkerRoute } from '../types/command';
-import { compileIntentCard, downloadTextFile, WORKER_META } from '../utils/intentCompiler';
+import {
+  AgentOption,
+  ModelOption,
+  Project,
+  RouteOption,
+  ThreadState,
+  UrgencyMode,
+} from '../types/command';
+import {
+  AGENT_META,
+  downloadTextFile,
+  MODEL_META,
+  profileTask,
+  ROUTE_META,
+} from '../utils/taskProfiler';
 import { GLOBAL_SDK_TILES } from '../data/seedData';
-import { AlertTriangle, Download, FileCode2, Play, Wrench, Package, Bug } from 'lucide-react';
+import {
+  AlertTriangle,
+  Bug,
+  Download,
+  FileCode2,
+  Package,
+  Play,
+  RotateCcw,
+  ShieldCheck,
+  Sparkles,
+  Wrench,
+} from 'lucide-react';
 
 interface IntentCardPanelProps {
   project: Project;
   thread: ThreadState;
-  onChangeWorker: (worker: WorkerRoute) => void;
+  onChangeUrgency: (urgency: UrgencyMode) => void;
+  onOverrideRoute: (route: RouteOption | null) => void;
+  onOverrideAgent: (agent: AgentOption | null) => void;
+  onOverrideModel: (model: ModelOption | null) => void;
+  onResetProfile: () => void;
   onToggleRetrofitBundle: (ticketId: string | null) => void;
   onToggleBacklogBundle: (backlogId: string) => void;
   onOpenSdkDrawer: () => void;
@@ -17,7 +45,11 @@ interface IntentCardPanelProps {
 export const IntentCardPanel: React.FC<IntentCardPanelProps> = ({
   project,
   thread,
-  onChangeWorker,
+  onChangeUrgency,
+  onOverrideRoute,
+  onOverrideAgent,
+  onOverrideModel,
+  onResetProfile,
   onToggleRetrofitBundle,
   onToggleBacklogBundle,
   onOpenSdkDrawer,
@@ -26,64 +58,185 @@ export const IntentCardPanel: React.FC<IntentCardPanelProps> = ({
   const [showPacket, setShowPacket] = useState(false);
   const [costGateConfirmed, setCostGateConfirmed] = useState(false);
 
-  const compiled = compileIntentCard(project, thread);
+  const profile = profileTask(project, thread);
   const queuedTickets = project.retrofitBacklog.filter((t) => t.status === 'QUEUED');
   const openBacklog = project.backlog.filter((b) => b.status === 'OPEN');
 
   return (
     <section className="overflow-hidden rounded-lg border border-rudraksha/30 bg-shweta shadow-sm">
-      {/* Clear Project > Thread Context Banner */}
+      {/* Project > Thread Banner */}
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-rudraksha/20 bg-masi px-4 py-2 text-shweta">
-        <div className="flex items-center gap-2 font-telemetry text-xs">
-          <span className="font-bold tracking-wider uppercase">{project.name}</span>
+        <div className="flex flex-wrap items-center gap-2 font-telemetry text-xs">
+          <span className="font-bold uppercase tracking-wider">{project.name}</span>
           <span className="text-shweta/50">›</span>
-          <span className="text-gold font-bold">{thread.title}</span>
+          <span className="font-bold text-gold">{thread.title}</span>
           <span className="rounded bg-shweta/15 px-1.5 py-0.5 text-[9px] uppercase">
             {thread.kind}
           </span>
+          {project.zdrRequired && (
+            <span className="inline-flex items-center gap-1 rounded bg-sage/80 px-1.5 py-0.5 text-[9px] font-bold uppercase text-shweta">
+              <ShieldCheck className="h-3 w-3" />
+              B2B ZDR
+            </span>
+          )}
         </div>
         <span
           className={`rounded px-2 py-0.5 font-telemetry text-[11px] font-bold ${
-            compiled.estimatedCostUsd === 0
+            profile.estimatedCostUsd === 0
               ? 'bg-sage text-shweta'
-              : compiled.requiresCostGate
+              : profile.requiresCostGate
               ? 'bg-agni text-shweta'
               : 'bg-gold text-masi'
           }`}
         >
-          EST: ${compiled.estimatedCostUsd.toFixed(2)}
+          EST: ${profile.estimatedCostUsd.toFixed(2)}
         </span>
       </div>
 
-      <div className="space-y-3 p-4 text-sm">
+      <div className="space-y-3.5 p-4 text-sm">
         <div>
           <p className="font-telemetry text-[10px] uppercase text-rudraksha">Active Task Objective</p>
-          <p className="mt-0.5 text-base font-medium text-masi">{compiled.objective}</p>
+          <p className="mt-0.5 text-base font-medium text-masi">{profile.objective}</p>
+          <p className="mt-0.5 font-telemetry text-[11px] text-rudraksha">{profile.targetScope}</p>
         </div>
 
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-          <div>
-            <p className="font-telemetry text-[10px] uppercase text-rudraksha">Target Branch</p>
-            <p className="mt-0.5 font-telemetry text-xs text-masi">{compiled.targetScope}</p>
+        {/* 3-AXIS TASK PROFILER & OPENROUTER FALLBACK PANEL */}
+        <div className="rounded-lg border border-sage/35 bg-sage/5 p-3">
+          <div className="mb-2 flex flex-wrap items-center justify-between gap-2 border-b border-sage/20 pb-2">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="inline-flex items-center gap-1 rounded bg-sage px-2 py-0.5 font-telemetry text-[10px] font-bold text-shweta">
+                <Sparkles className="h-3 w-3" />
+                {profile.complexityLabel}
+              </span>
+              {profile.savingsVsFrontierUsd > 0 && (
+                <span className="rounded border border-sage/40 bg-shweta px-2 py-0.5 font-telemetry text-[10px] font-bold text-sage">
+                  SAVES ~${profile.savingsVsFrontierUsd.toFixed(2)} vs. FRONTIER
+                </span>
+              )}
+              {profile.zdrEnforced && (
+                <span className="rounded border border-rudraksha/30 bg-vibhuti px-2 py-0.5 font-telemetry text-[10px] text-masi">
+                  OpenRouter ZDR: ON
+                </span>
+              )}
+            </div>
+
+            {/* Urgency Mode Toggle */}
+            <div className="flex items-center gap-1 rounded border border-rudraksha/25 bg-shweta p-0.5 font-telemetry text-[10px]">
+              <button
+                type="button"
+                onClick={() => {
+                  setCostGateConfirmed(false);
+                  onChangeUrgency('ASYNC_ZERO_COST');
+                }}
+                className={`rounded px-2 py-0.5 transition ${
+                  thread.urgency === 'ASYNC_ZERO_COST'
+                    ? 'bg-sage font-bold text-shweta'
+                    : 'text-rudraksha hover:text-masi'
+                }`}
+              >
+                Async ($0 Pref)
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setCostGateConfirmed(false);
+                  onChangeUrgency('INSTANT');
+                }}
+                className={`rounded px-2 py-0.5 transition ${
+                  thread.urgency === 'INSTANT'
+                    ? 'bg-masi font-bold text-shweta'
+                    : 'text-rudraksha hover:text-masi'
+                }`}
+              >
+                Instant (API)
+              </button>
+            </div>
           </div>
-          <div>
-            <label className="block font-telemetry text-[10px] uppercase text-rudraksha">
-              Chosen Worker Route
-            </label>
-            <select
-              value={thread.selectedWorker}
-              onChange={(e) => {
-                setCostGateConfirmed(false);
-                onChangeWorker(e.target.value as WorkerRoute);
-              }}
-              className="mt-0.5 w-full rounded border border-rudraksha/30 bg-vibhuti px-2 py-1.5 font-telemetry text-xs text-masi focus:border-sage focus:outline-none"
-            >
-              {(Object.keys(WORKER_META) as WorkerRoute[]).map((key) => (
-                <option key={key} value={key}>
-                  {WORKER_META[key].label}
-                </option>
-              ))}
-            </select>
+
+          <p className="mb-2.5 text-xs text-masi/85">{profile.rationale}</p>
+
+          {/* 3 Independent On-Demand Override Dropdowns */}
+          <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
+            <div>
+              <label className="block font-telemetry text-[10px] uppercase text-rudraksha">
+                1. Route
+              </label>
+              <select
+                value={profile.activeRoute}
+                onChange={(e) => {
+                  setCostGateConfirmed(false);
+                  onOverrideRoute(e.target.value as RouteOption);
+                }}
+                className="mt-0.5 w-full rounded border border-rudraksha/30 bg-shweta px-2 py-1.5 font-telemetry text-[11px] text-masi focus:border-sage focus:outline-none"
+              >
+                {(Object.keys(ROUTE_META) as RouteOption[]).map((key) => (
+                  <option key={key} value={key}>
+                    {ROUTE_META[key].label}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div>
+              <label className="block font-telemetry text-[10px] uppercase text-rudraksha">
+                2. Agent / Harness
+              </label>
+              <select
+                value={profile.activeAgent}
+                onChange={(e) => onOverrideAgent(e.target.value as AgentOption)}
+                className="mt-0.5 w-full rounded border border-rudraksha/30 bg-shweta px-2 py-1.5 font-telemetry text-[11px] text-masi focus:border-sage focus:outline-none"
+              >
+                {(Object.keys(AGENT_META) as AgentOption[]).map((key) => (
+                  <option key={key} value={key}>
+                    {AGENT_META[key].label}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div>
+              <label className="block font-telemetry text-[10px] uppercase text-rudraksha">
+                3. Cheapest-Capable Model
+              </label>
+              <select
+                value={profile.activeModel}
+                onChange={(e) => {
+                  setCostGateConfirmed(false);
+                  onOverrideModel(e.target.value as ModelOption);
+                }}
+                className="mt-0.5 w-full rounded border border-rudraksha/30 bg-shweta px-2 py-1.5 font-telemetry text-[11px] text-masi focus:border-sage focus:outline-none"
+              >
+                {(Object.keys(MODEL_META) as ModelOption[]).map((key) => {
+                  const disabled = Boolean(project.zdrRequired && MODEL_META[key].isOpenRouterFree);
+                  return (
+                    <option key={key} value={key} disabled={disabled}>
+                      {MODEL_META[key].label}
+                      {disabled ? ' (Blocked: B2B ZDR)' : ''}
+                    </option>
+                  );
+                })}
+              </select>
+            </div>
+          </div>
+
+          <div className="mt-2 flex flex-wrap items-center justify-between gap-2 font-telemetry text-[10px] text-rudraksha">
+            <span>
+              Fallback Ladder: Zero-Cost → Google $40 Credit → OpenRouter{' '}
+              {project.zdrRequired ? '(ZDR Only)' : '(:free / Low-Cost / Frontier)'}
+            </span>
+            {profile.isOverridden && (
+              <button
+                type="button"
+                onClick={() => {
+                  setCostGateConfirmed(false);
+                  onResetProfile();
+                }}
+                className="inline-flex items-center gap-1 font-bold text-agni hover:underline"
+              >
+                <RotateCcw className="h-3 w-3" />
+                Revert to Recommended
+              </button>
+            )}
           </div>
         </div>
 
@@ -178,7 +331,7 @@ export const IntentCardPanel: React.FC<IntentCardPanelProps> = ({
         )}
 
         {/* >$1.00 Mudra Pre-Flight Cost Gate */}
-        {compiled.requiresCostGate && (
+        {profile.requiresCostGate && (
           <div className="rounded border border-agni bg-agni/10 p-3">
             <div className="flex items-start gap-2">
               <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-agni" />
@@ -187,7 +340,7 @@ export const IntentCardPanel: React.FC<IntentCardPanelProps> = ({
                   Mudra Pre-Flight Cost Gate (&gt;$1.00 Override)
                 </p>
                 <p className="mt-0.5 text-masi">
-                  Estimated run cost (${compiled.estimatedCostUsd.toFixed(2)}) exceeds the $1.00 automatic threshold.
+                  Estimated run cost (${profile.estimatedCostUsd.toFixed(2)}) exceeds the $1.00 automatic threshold.
                 </p>
                 <label className="mt-2 flex cursor-pointer items-center gap-2 font-telemetry text-[11px] text-masi">
                   <input
@@ -196,7 +349,7 @@ export const IntentCardPanel: React.FC<IntentCardPanelProps> = ({
                     onChange={(e) => setCostGateConfirmed(e.target.checked)}
                     className="accent-agni"
                   />
-                  Approve paid override from Command Ops / BYOK budget
+                  Approve paid override from Command Ops / OpenRouter BYOK budget
                 </label>
               </div>
             </div>
@@ -217,7 +370,7 @@ export const IntentCardPanel: React.FC<IntentCardPanelProps> = ({
               onClick={() =>
                 downloadTextFile(
                   `run-packet-${project.slug}-${thread.title.replace('#', '')}.md`,
-                  compiled.runPacketMd
+                  profile.runPacketMd
                 )
               }
               className="inline-flex items-center gap-1 rounded border border-rudraksha/25 bg-shweta px-2.5 py-1.5 font-telemetry text-[11px] text-rudraksha hover:border-sage"
@@ -228,18 +381,22 @@ export const IntentCardPanel: React.FC<IntentCardPanelProps> = ({
           </div>
 
           <button
-            disabled={compiled.requiresCostGate && !costGateConfirmed}
+            disabled={profile.requiresCostGate && !costGateConfirmed}
             onClick={() => onDispatchJob(costGateConfirmed)}
             className="inline-flex items-center gap-1.5 rounded bg-agni px-4 py-1.5 font-telemetry text-xs font-bold uppercase tracking-wider text-shweta transition hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-40"
           >
             <Play className="h-3.5 w-3.5" />
-            {thread.selectedWorker === 'ULTRA_QUEUE' ? 'Queue for Ultra ($0)' : 'Dispatch Job'}
+            {profile.activeRoute === 'ULTRA_QUEUE'
+              ? 'Queue for Ultra ($0)'
+              : profile.activeRoute === 'GH_ACTIONS'
+              ? 'Run on GH Actions ($0)'
+              : 'Dispatch Job'}
           </button>
         </div>
 
         {showPacket && (
           <pre className="max-h-64 overflow-auto rounded border border-rudraksha/20 bg-vibhuti/70 p-3 font-telemetry text-[11px] leading-relaxed text-masi">
-            {compiled.runPacketMd}
+            {profile.runPacketMd}
           </pre>
         )}
       </div>

@@ -34,14 +34,23 @@ export const QueueAndLedgerPane: React.FC<QueueAndLedgerPaneProps> = ({ jobs, pr
               <div className="min-w-0 flex-1">
                 <div className="flex flex-wrap items-center gap-1.5 font-telemetry text-[10px]">
                   <span className="font-bold text-masi">{job.id}</span>
-                  <span className="rounded bg-shweta px-1.5 py-0.5 text-rudraksha border border-rudraksha/20">
+                  <span className="rounded bg-masi px-1.5 py-0.5 font-bold text-shweta">
+                    {job.complexityTier}
+                  </span>
+                  <span className="rounded border border-rudraksha/20 bg-shweta px-1.5 py-0.5 text-rudraksha">
                     {job.threadTitle}
                   </span>
-                  <span className="rounded bg-sage/15 px-1.5 py-0.5 text-sage font-bold">
-                    {job.worker}
+                  <span className="rounded bg-sage/15 px-1.5 py-0.5 font-bold text-sage">
+                    {job.modelLabel}
                   </span>
+                  {job.zdrEnforced && (
+                    <span className="rounded border border-rudraksha/25 bg-shweta px-1.5 py-0.5 text-masi">
+                      ZDR
+                    </span>
+                  )}
                 </div>
                 <p className="mt-1 text-sm text-masi">{job.objective}</p>
+                <p className="font-telemetry text-[10px] text-rudraksha">{job.agentLabel}</p>
               </div>
               <div className="shrink-0 text-right font-telemetry text-[10px]">
                 <div

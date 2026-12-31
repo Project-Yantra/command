@@ -1,16 +1,19 @@
 import React, { useEffect, useState } from 'react';
 import {
+  AgentOption,
   ChatAttachment,
   CommandWorkspaceState,
   MemoryBlockType,
+  ModelOption,
   Project,
+  RouteOption,
   ThreadKind,
   ThreadState,
-  WorkerRoute,
+  UrgencyMode,
 } from './types/command';
 import { INITIAL_WORKSPACE_STATE } from './data/seedData';
 import { storageAdapter } from './storage/storageAdapter';
-import { compileIntentCard } from './utils/intentCompiler';
+import { AGENT_META, MODEL_META, profileTask } from './utils/taskProfiler';
 import { HeaderCreditPulse } from './components/HeaderCreditPulse';
 import { ProjectHub } from './components/ProjectHub';
 import { SdkPalette } from './components/SdkPalette';
@@ -87,7 +90,10 @@ export default function App() {
         transcript: '',
         messages: [],
         attachedTiles: [],
-        selectedWorker: 'ULTRA_QUEUE',
+        urgency: 'ASYNC_ZERO_COST',
+        routeOverride: null,
+        agentOverride: null,
+        modelOverride: null,
         bundleRetrofitTicketId: null,
         bundledBacklogIds: [],
         pendingPromotions: [],
@@ -122,7 +128,10 @@ export default function App() {
       transcript: '',
       messages: [],
       attachedTiles: [],
-      selectedWorker: 'ULTRA_QUEUE',
+      urgency: 'ASYNC_ZERO_COST',
+      routeOverride: null,
+      agentOverride: null,
+      modelOverride: null,
       bundleRetrofitTicketId: null,
       bundledBacklogIds: [],
       pendingPromotions: [],
@@ -166,7 +175,7 @@ export default function App() {
         {
           id: `msg-${Date.now() + 1}`,
           sender: 'COMMAND',
-          text: `Updated Active Task Card for ${t.title}. Ready to queue or attach SDK tiles.`,
+          text: `Task Profiler refreshed for ${t.title}. Review recommended Route/Agent/Model or dispatch below.`,
           createdAt: now,
         },
       ],
@@ -208,7 +217,7 @@ export default function App() {
 
   const handleDispatchJob = () => {
     if (!activeProject || !activeThread) return;
-    const compiled = compileIntentCard(activeProject, activeThread);
+    const profile = profileTask(activeProject, activeThread);
     const jobNum = 43 + state.jobs.length;
     const existingQueuedCode = projectJobs.find(
       (j) => j.status === 'QUEUED' && j.threadId !== activeThread.id
@@ -225,15 +234,19 @@ export default function App() {
       projectId: activeProject.id,
       threadId: activeThread.id,
       threadTitle: activeThread.title,
-      objective: compiled.objective,
-      worker: activeThread.selectedWorker,
+      objective: profile.objective,
+      complexityTier: profile.complexity,
+      route: profile.activeRoute,
+      agentLabel: AGENT_META[profile.activeAgent].label,
+      modelLabel: MODEL_META[profile.activeModel].label,
+      zdrEnforced: profile.zdrEnforced,
       status: 'QUEUED' as const,
       queueNote,
-      estimatedCostUsd: compiled.estimatedCostUsd,
-      tokensSaved: compiled.tokensSaved,
+      estimatedCostUsd: profile.estimatedCostUsd,
+      tokensSaved: profile.tokensSaved,
       attachedTileIds: activeThread.attachedTiles.map((a) => a.tileId),
-      bundledRetrofitSeam: compiled.bundledRetrofitLabel ?? undefined,
-      runPacketMd: compiled.runPacketMd,
+      bundledRetrofitSeam: profile.bundledRetrofitLabel ?? undefined,
+      runPacketMd: profile.runPacketMd,
       createdAt: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
     };
 
@@ -242,13 +255,13 @@ export default function App() {
       jobs: [newJob, ...prev.jobs],
       projects: prev.projects.map((p) =>
         p.id === activeProject.id
-          ? { ...p, spentUsd: Number((p.spentUsd + compiled.estimatedCostUsd).toFixed(2)) }
+          ? { ...p, spentUsd: Number((p.spentUsd + profile.estimatedCostUsd).toFixed(2)) }
           : p
       ),
       mudra: {
         ...prev.mudra,
-        opsSpentUsd: Number((prev.mudra.opsSpentUsd + compiled.estimatedCostUsd).toFixed(2)),
-        tokensSavedTotal: prev.mudra.tokensSavedTotal + compiled.tokensSaved,
+        opsSpentUsd: Number((prev.mudra.opsSpentUsd + profile.estimatedCostUsd).toFixed(2)),
+        tokensSavedTotal: prev.mudra.tokensSavedTotal + profile.tokensSaved,
       },
     }));
     setActivityTab('QUEUE');
@@ -386,10 +399,10 @@ export default function App() {
 
       {showMudraAlert && (
         <div className="border-b border-sage/30 bg-shweta px-4 py-2 text-center font-telemetry text-xs text-masi">
-          Mudra FinOps Active: $40.00/mo Ultra Credit • $5.00 Command Ops Cap • $35.00 Protected Runtime Key Ring-Fence • &gt;$1.00 Pre-Flight Gate Enabled.
+          Mudra FinOps Active: $40.00/mo Ultra Credit • $5.00 Command Ops Cap • $35.00 Protected Runtime Key Ring-Fence • OpenRouter Default Fallback + ZDR for B2B.
           <button
             onClick={() => storageAdapter.resetWorkspace().then(setState)}
-            className="ml-3 inline-flex items-center gap-1 underline text-agni"
+            className="ml-3 inline-flex items-center gap-1 text-agni underline"
           >
             <RotateCcw className="h-3 w-3" /> Reset Demo State
           </button>
@@ -410,9 +423,8 @@ export default function App() {
       ) : (
         <>
           {/* LEVEL 2: TOP PROJECT HUD */}
-          <div className="border-b border-rudraksha/25 bg-shweta px-3 py-2.5 shadow-xs sm:px-5">
+          <div className="border-b border-rudraksha/25 bg-shweta px-3 py-2.5 shadow-sm sm:px-5">
             <div className="mx-auto max-w-5xl space-y-2.5">
-              {/* Row 1: Return to Dashboard + Project Telemetry + SDK Toolbox Trigger */}
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex flex-wrap items-center gap-2">
                   <button
@@ -444,7 +456,7 @@ export default function App() {
                   </span>
                   <button
                     onClick={() => setSdkDrawerOpen(true)}
-                    className="inline-flex items-center gap-1.5 rounded border border-sage bg-sage px-3 py-1.5 font-telemetry text-[11px] font-bold uppercase text-shweta shadow-xs hover:opacity-90"
+                    className="inline-flex items-center gap-1.5 rounded border border-sage bg-sage px-3 py-1.5 font-telemetry text-[11px] font-bold uppercase text-shweta shadow-sm hover:opacity-90"
                   >
                     <Package className="h-3.5 w-3.5" />
                     SDK Toolbox ({activeThread.attachedTiles.length}/9)
@@ -452,7 +464,6 @@ export default function App() {
                 </div>
               </div>
 
-              {/* Row 2: Multi-Thread Switcher */}
               <div className="flex flex-wrap items-center gap-1.5">
                 {projectThreads.map((th) => (
                   <button
@@ -460,13 +471,13 @@ export default function App() {
                     onClick={() => setActiveThreadId(th.id)}
                     className={`inline-flex items-center gap-1.5 rounded border px-2.5 py-1 font-telemetry text-xs transition ${
                       th.id === activeThread.id
-                        ? 'border-agni bg-agni text-shweta font-bold'
+                        ? 'border-agni bg-agni font-bold text-shweta'
                         : 'border-rudraksha/25 bg-vibhuti/60 text-masi hover:border-agni'
                     }`}
                   >
                     <span>{th.title}</span>
                     <span
-                      className={`rounded px-1 py-0.2 text-[9px] ${
+                      className={`rounded px-1 text-[9px] ${
                         th.id === activeThread.id
                           ? 'bg-shweta/20 text-shweta'
                           : 'bg-shweta text-rudraksha'
@@ -487,7 +498,7 @@ export default function App() {
             </div>
           </div>
 
-          {/* MAIN WORKSPACE (Full-Width, Calm & Uncluttered) */}
+          {/* MAIN WORKSPACE */}
           <main className="mx-auto w-full max-w-5xl flex-1 space-y-4 px-3 py-4 sm:px-5">
             {/* Thread Chat Feed */}
             <section className="rounded-lg border border-rudraksha/25 bg-shweta p-3.5 shadow-sm">
@@ -542,12 +553,35 @@ export default function App() {
               )}
             </section>
 
-            {/* Active Task Card */}
+            {/* Active Task Card with 3-Axis Task Profiler */}
             <IntentCardPanel
               project={activeProject}
               thread={activeThread}
-              onChangeWorker={(w: WorkerRoute) =>
-                updateActiveThread((t) => ({ ...t, selectedWorker: w }))
+              onChangeUrgency={(u: UrgencyMode) =>
+                updateActiveThread((t) => ({
+                  ...t,
+                  urgency: u,
+                  routeOverride: null,
+                  agentOverride: null,
+                  modelOverride: null,
+                }))
+              }
+              onOverrideRoute={(r: RouteOption | null) =>
+                updateActiveThread((t) => ({ ...t, routeOverride: r }))
+              }
+              onOverrideAgent={(a: AgentOption | null) =>
+                updateActiveThread((t) => ({ ...t, agentOverride: a }))
+              }
+              onOverrideModel={(m: ModelOption | null) =>
+                updateActiveThread((t) => ({ ...t, modelOverride: m }))
+              }
+              onResetProfile={() =>
+                updateActiveThread((t) => ({
+                  ...t,
+                  routeOverride: null,
+                  agentOverride: null,
+                  modelOverride: null,
+                }))
               }
               onToggleRetrofitBundle={(ticketId) =>
                 updateActiveThread((t) => ({ ...t, bundleRetrofitTicketId: ticketId }))
@@ -564,8 +598,8 @@ export default function App() {
                   onClick={() => setActivityTab('BRAIN')}
                   className={`rounded px-3 py-1.5 font-telemetry text-xs transition ${
                     activityTab === 'BRAIN'
-                      ? 'bg-masi text-shweta font-bold'
-                      : 'bg-shweta text-rudraksha border border-rudraksha/20 hover:border-sage'
+                      ? 'bg-masi font-bold text-shweta'
+                      : 'border border-rudraksha/20 bg-shweta text-rudraksha hover:border-sage'
                   }`}
                 >
                   Project Brain
@@ -579,8 +613,8 @@ export default function App() {
                   onClick={() => setActivityTab('BACKLOG')}
                   className={`rounded px-3 py-1.5 font-telemetry text-xs transition ${
                     activityTab === 'BACKLOG'
-                      ? 'bg-masi text-shweta font-bold'
-                      : 'bg-shweta text-rudraksha border border-rudraksha/20 hover:border-sage'
+                      ? 'bg-masi font-bold text-shweta'
+                      : 'border border-rudraksha/20 bg-shweta text-rudraksha hover:border-sage'
                   }`}
                 >
                   Bugs &amp; Features
@@ -594,8 +628,8 @@ export default function App() {
                   onClick={() => setActivityTab('ARTIFACTS')}
                   className={`rounded px-3 py-1.5 font-telemetry text-xs transition ${
                     activityTab === 'ARTIFACTS'
-                      ? 'bg-masi text-shweta font-bold'
-                      : 'bg-shweta text-rudraksha border border-rudraksha/20 hover:border-sage'
+                      ? 'bg-masi font-bold text-shweta'
+                      : 'border border-rudraksha/20 bg-shweta text-rudraksha hover:border-sage'
                   }`}
                 >
                   Artifacts ({state.artifacts.filter((a) => a.projectId === activeProject.id).length})
@@ -604,8 +638,8 @@ export default function App() {
                   onClick={() => setActivityTab('QUEUE')}
                   className={`rounded px-3 py-1.5 font-telemetry text-xs transition ${
                     activityTab === 'QUEUE'
-                      ? 'bg-masi text-shweta font-bold'
-                      : 'bg-shweta text-rudraksha border border-rudraksha/20 hover:border-sage'
+                      ? 'bg-masi font-bold text-shweta'
+                      : 'border border-rudraksha/20 bg-shweta text-rudraksha hover:border-sage'
                   }`}
                 >
                   Queue &amp; Runs ({projectJobs.length})
@@ -643,10 +677,8 @@ export default function App() {
             </div>
           </main>
 
-          {/* Persistent Bottom Rambler Composer */}
           <RamblerBar onSendMessage={handleSendMessage} />
 
-          {/* Pullable Right-Side SDK Toolbox Drawer */}
           <SdkPalette
             isOpen={sdkDrawerOpen}
             onClose={() => setSdkDrawerOpen(false)}

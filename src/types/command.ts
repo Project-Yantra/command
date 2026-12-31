@@ -1,12 +1,29 @@
 export type MemoryBlockType = 'VISION' | 'DECISIONS' | 'AGENTS_MD' | 'BRAND_RULES' | 'CHANGELOG';
 
-export type WorkerRoute =
+export type TaskComplexity = 'T0' | 'T1' | 'T2' | 'T3';
+
+export type RouteOption =
   | 'ULTRA_QUEUE'
-  | 'FLASH_LITE'
-  | 'KIMI'
-  | 'CLAUDE'
+  | 'GH_ACTIONS'
+  | 'GOOGLE_DIRECT'
+  | 'OPENROUTER_FALLBACK';
+
+export type AgentOption =
+  | 'AGY_CODING'
+  | 'AGY_PRODUCTION'
+  | 'YANTRA_PDF_COMPILER'
+  | 'DIRECT_KOSH_LLM';
+
+export type ModelOption =
+  | 'NO_LLM'
+  | 'AGY_ULTRA_SUB'
+  | 'GEMINI_FLASH_LITE'
+  | 'GEMMA_4_31B'
   | 'OPENROUTER_FREE'
-  | 'GH_ACTIONS';
+  | 'KIMI_K25_OR'
+  | 'CLAUDE_SONNET_OR';
+
+export type UrgencyMode = 'ASYNC_ZERO_COST' | 'INSTANT';
 
 export type ArtifactKind = 'PR' | 'PDF' | 'DOCX' | 'XLSX' | 'ZIP' | 'URL';
 
@@ -73,7 +90,10 @@ export interface ThreadState {
   transcript: string;
   messages: ThreadMessage[];
   attachedTiles: AttachedSdkTile[];
-  selectedWorker: WorkerRoute;
+  urgency: UrgencyMode;
+  routeOverride: RouteOption | null;
+  agentOverride: AgentOption | null;
+  modelOverride: ModelOption | null;
   bundleRetrofitTicketId: string | null;
   bundledBacklogIds: string[];
   pendingPromotions: MemoryPromotion[];
@@ -106,6 +126,7 @@ export interface Project {
   driveFolder: string;
   retrofitStatus: RetrofitStatus;
   repoLockMode: RepoLockMode;
+  zdrRequired: boolean;
   monthlyBudgetCapUsd: number;
   spentUsd: number;
   memory: ProjectMemoryVault;
@@ -119,7 +140,11 @@ export interface JobRecord {
   threadId: string;
   threadTitle: string;
   objective: string;
-  worker: WorkerRoute;
+  complexityTier: TaskComplexity;
+  route: RouteOption;
+  agentLabel: string;
+  modelLabel: string;
+  zdrEnforced: boolean;
   status: 'QUEUED' | 'RUNNING' | 'COMPLETED';
   queueNote?: string;
   estimatedCostUsd: number;

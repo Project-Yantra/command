@@ -14,6 +14,7 @@ export const RetrofitWizardModal: React.FC<RetrofitWizardModalProps> = ({
   const [name, setName] = useState('');
   const [githubRepo, setGithubRepo] = useState('');
   const [driveFolder, setDriveFolder] = useState('');
+  const [zdrRequired, setZdrRequired] = useState(false);
   const [audited, setAudited] = useState(false);
 
   const handleRunAudit = (e: React.FormEvent) => {
@@ -33,6 +34,7 @@ export const RetrofitWizardModal: React.FC<RetrofitWizardModalProps> = ({
       driveFolder: driveFolder.trim() || `/Yantra_Command/Artifacts/${slug}/`,
       retrofitStatus: 'PHASE_A_CONTROLLED',
       repoLockMode: 'SAFE_SEQUENTIAL',
+      zdrRequired,
       monthlyBudgetCapUsd: 5.0,
       spentUsd: 0.0,
       memory: {
@@ -131,6 +133,18 @@ export const RetrofitWizardModal: React.FC<RetrofitWizardModalProps> = ({
                 className="mt-1 w-full rounded border border-rudraksha/30 bg-vibhuti/50 px-3 py-2 font-telemetry text-xs text-masi focus:border-sage focus:outline-none"
               />
             </div>
+            <label className="flex cursor-pointer items-center gap-2 text-xs text-masi">
+              <input
+                type="checkbox"
+                checked={zdrRequired}
+                onChange={(e) => setZdrRequired(e.target.checked)}
+                className="accent-sage"
+              />
+              <span>
+                B2B / Confidential — enforce OpenRouter Zero Data Retention (blocks{' '}
+                <code className="font-telemetry">:free</code> endpoints)
+              </span>
+            </label>
             <button
               type="submit"
               className="mt-2 inline-flex w-full items-center justify-center gap-2 rounded bg-agni px-4 py-2 font-telemetry text-xs font-bold uppercase text-shweta hover:opacity-90"

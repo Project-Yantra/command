@@ -23,7 +23,7 @@ export const SdkPalette: React.FC<SdkPaletteProps> = ({
   const attachedMap = new Map(attachedTiles.map((t) => [t.tileId, t]));
 
   return (
-    <div className="fixed inset-0 z-50 flex justify-end bg-masi/45 backdrop-blur-xs">
+    <div className="fixed inset-0 z-50 flex justify-end bg-masi/45 backdrop-blur-sm">
       <div className="flex h-full w-full max-w-md flex-col border-l border-rudraksha/30 bg-shweta shadow-2xl">
         <div className="flex items-center justify-between border-b border-rudraksha/20 bg-vibhuti px-4 py-3">
           <div>

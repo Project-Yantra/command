@@ -20,7 +20,7 @@ export const QuickGuideModal: React.FC<QuickGuideModalProps> = ({ onClose }) => 
         <div className="flex items-center gap-2 text-sage">
           <Compass className="h-5 w-5" />
           <span className="font-telemetry text-[11px] uppercase tracking-widest">
-            30-SECOND COCKPIT GUIDE
+            C2 / PSAP DISPATCH GUIDE • v1.4
           </span>
         </div>
         <h2 className="mt-1 font-serif text-2xl font-semibold text-masi">
@@ -30,28 +30,28 @@ export const QuickGuideModal: React.FC<QuickGuideModalProps> = ({ onClose }) => 
         <div className="mt-4 space-y-3 text-sm leading-relaxed text-masi/90">
           <div className="rounded border border-rudraksha/20 bg-vibhuti/60 p-3">
             <p className="font-telemetry text-[10px] font-bold uppercase text-rudraksha">
-              Two-Level Command Flow
+              Two-Level Command &amp; Dispatch Flow
             </p>
             <p className="mt-1">
-              <strong>1. Command Dashboard:</strong> Top-level view of your entire portfolio, combined Mudra FinOps
+              <strong>1. Command Dashboard:</strong> Top-level view of your portfolio, combined Mudra FinOps
               budget, active agents, and global queue. Tap any project to drill down.
             </p>
             <p className="mt-1">
-              <strong>2. Project Cockpit:</strong> Shows that project&apos;s own HUD (budget, Repo Lock, threads) at the
-              top, the active conversation + task card in the center, and tabbed activities below.
+              <strong>2. Project Cockpit:</strong> Shows that project&apos;s own HUD (budget, Repo Lock, threads),
+              the thread conversation + 3-Axis Task Profiler in the center, and tabbed activities below.
             </p>
           </div>
 
           <div className="rounded border border-sage/30 bg-sage/10 p-3">
             <p className="font-telemetry text-[10px] font-bold uppercase text-sage">
-              Your 30-Second Daily Loop
+              3-Axis Task Profiler &amp; OpenRouter Fallback
             </p>
-            <ol className="mt-1 list-decimal space-y-1 pl-5">
-              <li>Pick a <strong>Project</strong> and select (or create) a <strong>Thread</strong> (CODE or DOCS).</li>
-              <li><strong>Ramble</strong> by voice, type, or attach screenshots/files in the bottom bar.</li>
-              <li>Tap <strong>SDK Toolbox</strong> (top right) to pull out the drawer and toggle Yantra OS SDKs.</li>
-              <li>Review the <strong>Active Task Card</strong> → tap <strong>Queue for Ultra ($0)</strong> → lock your Fold.</li>
-            </ol>
+            <p className="mt-1 text-xs">
+              Every task is automatically profiled across <strong>Route</strong>, <strong>Agent</strong>, and{' '}
+              <strong>Cheapest-Capable Model</strong> (T0 Deterministic → T1 Focused → T2 Standard → T3 Frontier).
+              Zero-cost execution and direct Google $40 credits always run ahead of OpenRouter; B2B projects
+              (Anchor, Medhava) enforce OpenRouter ZDR automatically. You can override any axis on demand.
+            </p>
           </div>
 
           <div className="rounded border border-rudraksha/20 bg-shweta p-3">
@@ -60,15 +60,15 @@ export const QuickGuideModal: React.FC<QuickGuideModalProps> = ({ onClose }) => 
             </p>
             <ul className="mt-1.5 space-y-1 text-xs">
               <li>
-                <span className="inline-block h-2.5 w-2.5 rounded-full bg-sage mr-2" />
+                <span className="mr-2 inline-block h-2.5 w-2.5 rounded-full bg-sage" />
                 <strong>Prana Sage Green:</strong> Safe, $0 Free, Included SDKs, Approved, 0-drift Pass.
               </li>
               <li>
-                <span className="inline-block h-2.5 w-2.5 rounded-full bg-gold mr-2" />
+                <span className="mr-2 inline-block h-2.5 w-2.5 rounded-full bg-gold" />
                 <strong>Assay Gold:</strong> Pending Promotion Gate, Queued jobs, Phase B Retrofit items.
               </li>
               <li>
-                <span className="inline-block h-2.5 w-2.5 rounded-full bg-agni mr-2" />
+                <span className="mr-2 inline-block h-2.5 w-2.5 rounded-full bg-agni" />
                 <strong>Vermilion Agni:</strong> Active thread, &gt;$1.00 Mudra Cost Gate warning, Primary Dispatch.
               </li>
             </ul>

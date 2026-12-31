@@ -1,4 +1,4 @@
-const CACHE_NAME = 'yantra-command-v1.1';
+const CACHE_NAME = 'yantra-command-v1.4.1';
 const ASSETS = ['./', './index.html', './manifest.webmanifest'];
 
 self.addEventListener('install', (event) => {
