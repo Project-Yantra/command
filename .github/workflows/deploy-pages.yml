@@ -1,0 +1,113 @@
+name: Yantra Command Unpack, CI & Deploy Pages
+
+on:
+  push:
+    branches: [main, 'agent/**']
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  unpack-verify-build:
+    name: Unpack ZIP, TypeScript, Sutra Dhyan Linter & PWA Build
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Unpack uploaded stage ZIP (if present on main)
+        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+        run: |
+          set -e
+          ZIP_FILE=$(ls -1t *.zip 2>/dev/null | head -n 1 || true)
+          if [ -n "$ZIP_FILE" ]; then
+            echo "Found uploaded archive: $ZIP_FILE — unpacking..."
+            mkdir -p /tmp/yantra_unpack
+            unzip -qo "$ZIP_FILE" -d /tmp/yantra_unpack
+
+            # Handle both flat ZIPs and single-root-folder ZIPs
+            TOP_COUNT=$(ls -A /tmp/yantra_unpack | wc -l)
+            FIRST_ITEM=$(ls -A /tmp/yantra_unpack | head -n 1)
+            if [ "$TOP_COUNT" -eq 1 ] && [ -d "/tmp/yantra_unpack/$FIRST_ITEM" ]; then
+              SRC_DIR="/tmp/yantra_unpack/$FIRST_ITEM"
+            else
+              SRC_DIR="/tmp/yantra_unpack"
+            fi
+
+            # Sync unpacked files into repo root, preserving .git and .github/workflows
+            rsync -a --exclude='.git' --exclude='.github/workflows' "$SRC_DIR/" ./
+
+            # Remove the uploaded ZIP so repo stays clean
+            rm -f "$ZIP_FILE"
+
+            git config user.name "Yantra Command Bot"
+            git config user.email "yantra-bot@users.noreply.github.com"
+            git add -A
+            if ! git diff --cached --quiet; then
+              git commit -m "Unpack ${ZIP_FILE} via Zero-CLI workflow [skip ci]"
+              git push origin HEAD:main
+              echo "Unpacked and pushed ${ZIP_FILE} cleanly."
+            else
+              echo "No file changes detected after unpacking."
+            fi
+          else
+            echo "No root .zip found — proceeding directly to CI & build."
+          fi
+
+      - name: Setup Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Install dependencies
+        run: npm install
+
+      - name: TypeScript typecheck
+        run: npm run typecheck
+
+      - name: Sutra Dhyan Typography & Design Guardrail
+        run: |
+          if grep -rn -i "calibri" index.html tailwind.config.js src/index.css; then
+            echo "::error::Banned font Calibri detected in styling configuration."
+            exit 1
+          fi
+          echo "Sutra Dhyan Guardrail PASS: EB Garamond + Space Mono locked."
+
+      - name: Build production PWA bundle
+        env:
+          VITE_BASE_PATH: /command/
+        run: npm run build
+
+      - name: Configure Pages
+        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+        uses: actions/configure-pages@v5
+
+      - name: Upload Pages artifact
+        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: ./dist
+
+  deploy:
+    name: Deploy to GitHub Pages
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    runs-on: ubuntu-latest
+    needs: unpack-verify-build
+    steps:
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4
