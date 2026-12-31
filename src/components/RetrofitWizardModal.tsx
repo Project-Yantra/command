@@ -32,7 +32,9 @@ export const RetrofitWizardModal: React.FC<RetrofitWizardModalProps> = ({
       githubRepo: githubRepo.trim(),
       driveFolder: driveFolder.trim() || `/Yantra_Command/Artifacts/${slug}/`,
       retrofitStatus: 'PHASE_A_CONTROLLED',
+      repoLockMode: 'SAFE_SEQUENTIAL',
       monthlyBudgetCapUsd: 5.0,
+      spentUsd: 0.0,
       memory: {
         VISION: `${name.trim()} onboarded into Yantra Command via non-breaking Phase A Retrofit.`,
         DECISIONS: '- Phase A read-only audit complete; live app untouched.\n- Queue Anvaya adapter swaps for next planned feature branch.',
@@ -66,6 +68,7 @@ export const RetrofitWizardModal: React.FC<RetrofitWizardModalProps> = ({
           status: 'QUEUED',
         },
       ],
+      backlog: [],
     };
     onCompleteRetrofit(newProject);
     onClose();
@@ -102,7 +105,7 @@ export const RetrofitWizardModal: React.FC<RetrofitWizardModalProps> = ({
                 value={name}
                 onChange={(e) => setName(e.target.value)}
                 placeholder="e.g., Shvaas Wellness"
-                className="mt-1 w-full rounded border border-rudraksha/30 bg-vibhuti/50 px-3 py-2 text-sm text-masi focus:border-agni focus:outline-none"
+                className="mt-1 w-full rounded border border-rudraksha/30 bg-vibhuti/50 px-3 py-2 text-sm text-masi focus:border-sage focus:outline-none"
               />
             </div>
             <div>
@@ -114,7 +117,7 @@ export const RetrofitWizardModal: React.FC<RetrofitWizardModalProps> = ({
                 value={githubRepo}
                 onChange={(e) => setGithubRepo(e.target.value)}
                 placeholder="e.g., Project-Sutra/shvaas"
-                className="mt-1 w-full rounded border border-rudraksha/30 bg-vibhuti/50 px-3 py-2 font-telemetry text-xs text-masi focus:border-agni focus:outline-none"
+                className="mt-1 w-full rounded border border-rudraksha/30 bg-vibhuti/50 px-3 py-2 font-telemetry text-xs text-masi focus:border-sage focus:outline-none"
               />
             </div>
             <div>
@@ -125,7 +128,7 @@ export const RetrofitWizardModal: React.FC<RetrofitWizardModalProps> = ({
                 value={driveFolder}
                 onChange={(e) => setDriveFolder(e.target.value)}
                 placeholder="/Yantra_Command/Artifacts/shvaas/"
-                className="mt-1 w-full rounded border border-rudraksha/30 bg-vibhuti/50 px-3 py-2 font-telemetry text-xs text-masi focus:border-agni focus:outline-none"
+                className="mt-1 w-full rounded border border-rudraksha/30 bg-vibhuti/50 px-3 py-2 font-telemetry text-xs text-masi focus:border-sage focus:outline-none"
               />
             </div>
             <button
@@ -138,9 +141,9 @@ export const RetrofitWizardModal: React.FC<RetrofitWizardModalProps> = ({
           </form>
         ) : (
           <div className="mt-4 space-y-3">
-            <div className="rounded border border-rudraksha/25 bg-vibhuti/60 p-3 text-sm">
-              <div className="flex items-center gap-2 font-telemetry text-xs font-bold text-masi">
-                <CheckCircle2 className="h-4 w-4 text-agni" />
+            <div className="rounded border border-sage/35 bg-sage/10 p-3 text-sm">
+              <div className="flex items-center gap-2 font-telemetry text-xs font-bold text-sage">
+                <CheckCircle2 className="h-4 w-4" />
                 Setu Read-Only Audit Complete (0 files modified)
               </div>
               <ul className="mt-2 list-disc space-y-1 pl-5 text-xs text-masi/85">
@@ -150,9 +153,9 @@ export const RetrofitWizardModal: React.FC<RetrofitWizardModalProps> = ({
             </div>
             <button
               onClick={handleConfirm}
-              className="w-full rounded bg-masi px-4 py-2 font-telemetry text-xs font-bold uppercase text-shweta hover:bg-agni"
+              className="w-full rounded bg-sage px-4 py-2 font-telemetry text-xs font-bold uppercase text-shweta hover:opacity-90"
             >
-              Approve &amp; Add Project to Command Hub
+              Approve &amp; Add Project to Command Dashboard
             </button>
           </div>
         )}

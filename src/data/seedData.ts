@@ -1,5 +1,7 @@
 import { CommandWorkspaceState, SdkTile } from '../types/command';
 
+export const APP_VERSION = 'v1.3.0';
+
 export const GLOBAL_SDK_TILES: SdkTile[] = [
   {
     id: 'anvaya-auth',
@@ -35,7 +37,7 @@ export const GLOBAL_SDK_TILES: SdkTile[] = [
     module: 'Kosh',
     shortLabel: 'Kosh Voice',
     pinnedContract: 'kosh.audio — Rambler STT, Gnani Timbre v3.0 (2,048-char, 1 RPS), Sarvam Indic & Gemini Live.',
-    defaultPlaceholder: 'e.g., Gnani for Ākṛti scripts; Gemini Live for Anchor.',
+    defaultPlaceholder: 'e.g., Gnani for Akriti scripts; Gemini Live for Anchor.',
   },
   {
     id: 'mudra-finops',
@@ -58,10 +60,10 @@ export const GLOBAL_SDK_TILES: SdkTile[] = [
   {
     id: 'yantra-memory',
     order: 7,
-    name: '3-Tier Memory Graph',
+    name: 'Living Memory Graph',
     module: 'Yantra Core',
     shortLabel: 'Memory Graph',
-    pinnedContract: 'yantra.memory — Global → Project (<4k) → Thread isolated reader, contradiction check, 1-tap promote.',
+    pinnedContract: 'yantra.memory — Global -> Project (<4k) -> Task isolated reader, contradiction check, 1-tap promote.',
     defaultPlaceholder: 'e.g., Auto-append CHANGELOG; block silent overwrites.',
   },
   {
@@ -70,8 +72,8 @@ export const GLOBAL_SDK_TILES: SdkTile[] = [
     name: 'Sutra UI & ZIP Kit',
     module: 'Yantra UI',
     shortLabel: 'Sutra UI',
-    pinnedContract: 'yantra.ui — Five-pigment Dhyan mineral tokens, Pixel 10 Fold dual-pane shell, versioned ZIP builder.',
-    defaultPlaceholder: 'e.g., Shweta Robe #FAF8F3 canvas; zero-CLI upload manifest.',
+    pinnedContract: 'yantra.ui — Five-pigment Dhyan mineral tokens, Pixel 10 Fold C2 shell, versioned ZIP builder.',
+    defaultPlaceholder: 'e.g., Shweta Robe #FAF8F3 cards on Vibhuti Ash #EFECE4.',
   },
   {
     id: 'yantra-pdf',
@@ -102,7 +104,9 @@ export const INITIAL_WORKSPACE_STATE: CommandWorkspaceState = {
       githubRepo: 'Project-AI-Atlas/Anchor',
       driveFolder: '/Yantra_Command/Artifacts/anchor/',
       retrofitStatus: 'PHASE_A_CONTROLLED',
+      repoLockMode: 'SAFE_SEQUENTIAL',
       monthlyBudgetCapUsd: 5.0,
+      spentUsd: 0.64,
       memory: {
         VISION: 'Anchor delivers turnkey sovereign AI & DLC datacenter advisory decks, sizing calculators, and executive briefs with zero styling drift.',
         DECISIONS: '- Use 6-year IT CapEx lifespan, no Year-3 silicon refresh.\n- Default to Ultra Queue ($0 API) for multi-file refactors.\n- Keep calculation math decoupled from UI views.',
@@ -128,6 +132,22 @@ export const INITIAL_WORKSPACE_STATE: CommandWorkspaceState = {
           status: 'QUEUED',
         },
       ],
+      backlog: [
+        {
+          id: 'bg-anchor-1',
+          kind: 'BUG',
+          title: 'Voice capture stalls silently after 12s of background noise on Pixel Fold',
+          status: 'OPEN',
+          createdAt: '2026-12-31',
+        },
+        {
+          id: 'bg-anchor-2',
+          kind: 'FEATURE',
+          title: 'Auto-export INR lakhs/crores summary table alongside EUR leadership slide',
+          status: 'OPEN',
+          createdAt: '2026-12-30',
+        },
+      ],
     },
     {
       id: 'sanchaya',
@@ -137,7 +157,9 @@ export const INITIAL_WORKSPACE_STATE: CommandWorkspaceState = {
       githubRepo: 'Project-Sutra/sanchaya',
       driveFolder: '/Yantra_Command/Artifacts/sanchaya/',
       retrofitStatus: 'PHASE_A_CONTROLLED',
+      repoLockMode: 'SAFE_SEQUENTIAL',
       monthlyBudgetCapUsd: 5.0,
+      spentUsd: 0.28,
       memory: {
         VISION: 'Unified reading and research cockpit for Pixel 10 Fold & iPad across PDF, ePub, DOCX, web/X clips, and Indic TTS.',
         DECISIONS: '- Target Pixel Fold & iPad PWA/APK rather than separate e-ink hardware.\n- Use Sanchaya staleness-check pattern as reference for anvaya.storage.',
@@ -155,6 +177,15 @@ export const INITIAL_WORKSPACE_STATE: CommandWorkspaceState = {
           status: 'QUEUED',
         },
       ],
+      backlog: [
+        {
+          id: 'bg-sanchaya-1',
+          kind: 'FEATURE',
+          title: 'iPadOS share-sheet X thread clipper with embedded media & table fidelity',
+          status: 'OPEN',
+          createdAt: '2026-12-31',
+        },
+      ],
     },
     {
       id: 'mandala',
@@ -164,15 +195,18 @@ export const INITIAL_WORKSPACE_STATE: CommandWorkspaceState = {
       githubRepo: 'Project-Sutra/mandala',
       driveFolder: '/Yantra_Command/Artifacts/mandala/',
       retrofitStatus: 'NATIVE',
+      repoLockMode: 'SAFE_SEQUENTIAL',
       monthlyBudgetCapUsd: 5.0,
+      spentUsd: 0.08,
       memory: {
         VISION: 'Spatial canvas for linking research notes, Sanchaya highlights, and architectural diagrams.',
-        DECISIONS: '- Native Yantra OS 3-tier memory integration from Day 1.',
+        DECISIONS: '- Native Yantra OS memory integration from Day 1.',
         AGENTS_MD: 'Zero-CLI browser deployment via Netlify; keep state IndexedDB-first.',
         BRAND_RULES: 'Sutra Dhyan Five Mineral Pigments.',
         CHANGELOG: '- 2026-12-28: Initialized native Yantra Command project card.',
       },
       retrofitBacklog: [],
+      backlog: [],
     },
     {
       id: 'saar',
@@ -182,7 +216,9 @@ export const INITIAL_WORKSPACE_STATE: CommandWorkspaceState = {
       githubRepo: 'Project-Sutra/saar',
       driveFolder: '/Yantra_Command/Artifacts/saar/',
       retrofitStatus: 'NATIVE',
+      repoLockMode: 'SAFE_SEQUENTIAL',
       monthlyBudgetCapUsd: 5.0,
+      spentUsd: 0.04,
       memory: {
         VISION: 'Distills long-form documents, voice rambles, and threads into crisp canonical briefs.',
         DECISIONS: '- Saar replaces Aatma in Ekam = Kshana + Saar architecture.',
@@ -191,6 +227,7 @@ export const INITIAL_WORKSPACE_STATE: CommandWorkspaceState = {
         CHANGELOG: '- 2026-12-26: Locked Ekam terminology in Project Memory.',
       },
       retrofitBacklog: [],
+      backlog: [],
     },
     {
       id: 'akriti',
@@ -200,7 +237,9 @@ export const INITIAL_WORKSPACE_STATE: CommandWorkspaceState = {
       githubRepo: 'Project-Sutra/akriti',
       driveFolder: '/Yantra_Command/Artifacts/akriti/',
       retrofitStatus: 'NATIVE',
+      repoLockMode: 'SAFE_SEQUENTIAL',
       monthlyBudgetCapUsd: 5.0,
+      spentUsd: 0.04,
       memory: {
         VISION: 'Design studio for standalone AI personas and 75-200p print-ready monographs compiled via Yantra PDF.',
         DECISIONS: '- Offload 75+ page Typst monograph builds to 7 GB RAM GitHub Actions worker ($0).',
@@ -209,6 +248,7 @@ export const INITIAL_WORKSPACE_STATE: CommandWorkspaceState = {
         CHANGELOG: '- 2026-12-30: Attached Yantra PDF Typst pipeline.',
       },
       retrofitBacklog: [],
+      backlog: [],
     },
     {
       id: 'medhava',
@@ -218,7 +258,9 @@ export const INITIAL_WORKSPACE_STATE: CommandWorkspaceState = {
       githubRepo: 'Medhava-AI/foundry',
       driveFolder: '/Yantra_Command/Artifacts/medhava/',
       retrofitStatus: 'PHASE_A_CONTROLLED',
+      repoLockMode: 'SAFE_SEQUENTIAL',
       monthlyBudgetCapUsd: 5.0,
+      spentUsd: 0.04,
       memory: {
         VISION: 'Enterprise sovereign AI platform architected for Mumbai (asia-south1) spin-off with Kosh multi-provider routing.',
         DECISIONS: '- Strict brand airlock from personal B2C Sutra projects.\n- Support open-weight models (Gemma, Mistral, Sarvam).',
@@ -236,6 +278,7 @@ export const INITIAL_WORKSPACE_STATE: CommandWorkspaceState = {
           status: 'QUEUED',
         },
       ],
+      backlog: [],
     },
     {
       id: 'sutra-intranet',
@@ -245,7 +288,9 @@ export const INITIAL_WORKSPACE_STATE: CommandWorkspaceState = {
       githubRepo: 'Project-Yantra/sutra-intranet',
       driveFolder: '/Yantra_Command/Artifacts/sutra-intranet/',
       retrofitStatus: 'NATIVE',
+      repoLockMode: 'SAFE_SEQUENTIAL',
       monthlyBudgetCapUsd: 5.0,
+      spentUsd: 0.0,
       memory: {
         VISION: 'Zero-maintenance private Sutra intranet combining a static Google Sites shell with live embedded Drive folders and Sutra_Master_Index Sheet.',
         DECISIONS: '- Wave 1 flagship deliverable for Yantra Command.\n- Every verified artifact auto-mirrors to Drive.',
@@ -254,6 +299,7 @@ export const INITIAL_WORKSPACE_STATE: CommandWorkspaceState = {
         CHANGELOG: '- 2026-12-31: Intranet CMS blueprint locked in v1.1.',
       },
       retrofitBacklog: [],
+      backlog: [],
     },
   ],
   threads: [
@@ -261,14 +307,30 @@ export const INITIAL_WORKSPACE_STATE: CommandWorkspaceState = {
       id: 'th-anchor-1',
       projectId: 'anchor',
       title: '#voice-stall',
+      kind: 'CODE',
       status: 'ACTIVE',
       transcript: 'Add a 12-second silent-stall guard to the voice capture loop and export a clean PDF + DOCX summary using Sutra Dhyan v1.0.',
+      messages: [
+        {
+          id: 'msg-1',
+          sender: 'USER',
+          text: 'Add a 12-second silent-stall guard to the voice capture loop and export a clean PDF + DOCX summary using Sutra Dhyan v1.0.',
+          createdAt: '10:12 AM',
+        },
+        {
+          id: 'msg-2',
+          sender: 'COMMAND',
+          text: 'Compiled Active Task Card on branch agent/anchor-voice-stall. Attached Anvaya Sync + Yantra PDF contracts and flagged 1 Phase B Retrofit item.',
+          createdAt: '10:12 AM',
+        },
+      ],
       attachedTiles: [
         { tileId: 'anvaya-sync', commentOverride: 'Bind to /Artifacts/anchor/; keep Sanchaya staleness check.' },
         { tileId: 'yantra-pdf', commentOverride: 'Profile: sutra_dhyan_v1.0; export PDF + DOCX.' },
       ],
       selectedWorker: 'ULTRA_QUEUE',
       bundleRetrofitTicketId: 'rt-anchor-1',
+      bundledBacklogIds: ['bg-anchor-1'],
       pendingPromotions: [
         {
           id: 'promo-1',
@@ -285,13 +347,23 @@ export const INITIAL_WORKSPACE_STATE: CommandWorkspaceState = {
       id: 'th-anchor-2',
       projectId: 'anchor',
       title: '#retrofit-anvaya',
+      kind: 'CODE',
       status: 'ACTIVE',
       transcript: 'Review Phase A Setu audit tickets and prepare the Strangler-Fig adapter for anvaya.storage.',
+      messages: [
+        {
+          id: 'msg-3',
+          sender: 'USER',
+          text: 'Review Phase A Setu audit tickets and prepare the Strangler-Fig adapter for anvaya.storage.',
+          createdAt: '09:40 AM',
+        },
+      ],
       attachedTiles: [
         { tileId: 'setu-bridge', commentOverride: 'Non-breaking thin adapter on agent/* branch.' },
       ],
       selectedWorker: 'ULTRA_QUEUE',
       bundleRetrofitTicketId: 'rt-anchor-1',
+      bundledBacklogIds: [],
       pendingPromotions: [],
       updatedAt: '2026-12-31T09:40:00Z',
     },
@@ -299,13 +371,23 @@ export const INITIAL_WORKSPACE_STATE: CommandWorkspaceState = {
       id: 'th-anchor-3',
       projectId: 'anchor',
       title: '#proposal-pdf',
+      kind: 'DOCS',
       status: 'ACTIVE',
       transcript: 'Compile the Q1 sovereign AI executive brief into print-ready PDF with zero font drift.',
+      messages: [
+        {
+          id: 'msg-4',
+          sender: 'USER',
+          text: 'Compile the Q1 sovereign AI executive brief into print-ready PDF with zero font drift.',
+          createdAt: 'Yesterday',
+        },
+      ],
       attachedTiles: [
         { tileId: 'yantra-pdf', commentOverride: 'Profile: anchor_brief_v1.0; verify Cover + Blank Page 2.' },
       ],
       selectedWorker: 'GH_ACTIONS',
       bundleRetrofitTicketId: null,
+      bundledBacklogIds: [],
       pendingPromotions: [],
       updatedAt: '2026-12-30T18:10:00Z',
     },
@@ -313,13 +395,23 @@ export const INITIAL_WORKSPACE_STATE: CommandWorkspaceState = {
       id: 'th-sanchaya-1',
       projectId: 'sanchaya',
       title: '#x-thread-clipper',
+      kind: 'CODE',
       status: 'ACTIVE',
       transcript: 'Improve iPadOS share-sheet X thread clipping and preserve embedded tables cleanly.',
+      messages: [
+        {
+          id: 'msg-5',
+          sender: 'USER',
+          text: 'Improve iPadOS share-sheet X thread clipping and preserve embedded tables cleanly.',
+          createdAt: '08:00 AM',
+        },
+      ],
       attachedTiles: [
         { tileId: 'yantra-ui', commentOverride: 'Keep Pixel 10 Fold & iPad responsive reading HUD.' },
       ],
       selectedWorker: 'ULTRA_QUEUE',
       bundleRetrofitTicketId: 'rt-sanchaya-1',
+      bundledBacklogIds: ['bg-sanchaya-1'],
       pendingPromotions: [],
       updatedAt: '2026-12-31T08:00:00Z',
     },
@@ -329,6 +421,7 @@ export const INITIAL_WORKSPACE_STATE: CommandWorkspaceState = {
       id: 'JOB-042',
       projectId: 'anchor',
       threadId: 'th-anchor-1',
+      threadTitle: '#voice-stall',
       objective: '12s silent-stall guard + Anvaya storage adapter swap',
       worker: 'ULTRA_QUEUE',
       status: 'QUEUED',
@@ -337,12 +430,13 @@ export const INITIAL_WORKSPACE_STATE: CommandWorkspaceState = {
       attachedTileIds: ['anvaya-sync', 'yantra-pdf'],
       bundledRetrofitSeam: 'anvaya.storage',
       runPacketMd: '# Run Packet JOB-042\nQueued for Antigravity Ultra ($0 API).',
-      createdAt: '2026-12-31T10:25:00Z',
+      createdAt: '10:25 AM',
     },
     {
       id: 'JOB-041',
       projectId: 'sanchaya',
       threadId: 'th-sanchaya-1',
+      threadTitle: '#x-thread-clipper',
       objective: 'Phase A Read-Only Setu Retrofit Audit',
       worker: 'ULTRA_QUEUE',
       status: 'COMPLETED',
@@ -350,7 +444,7 @@ export const INITIAL_WORKSPACE_STATE: CommandWorkspaceState = {
       tokensSaved: 68500,
       attachedTileIds: ['setu-bridge'],
       runPacketMd: '# Run Packet JOB-041\nCompleted read-only audit.',
-      createdAt: '2026-12-31T08:15:00Z',
+      createdAt: '08:15 AM',
     },
   ],
   artifacts: [

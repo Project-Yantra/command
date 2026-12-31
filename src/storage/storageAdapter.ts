@@ -1,11 +1,6 @@
 import { CommandWorkspaceState } from '../types/command';
 import { INITIAL_WORKSPACE_STATE } from '../data/seedData';
 
-/**
- * Swappable StorageAdapter interface.
- * Stage 1: Browser-local IndexedDB (Zero-GCP).
- * Stage 2: Swap implementation to Cloud Run + Firestore + Drive with zero UI rewrite.
- */
 export interface StorageAdapter {
   mode: 'STAGE_1_INDEXEDDB' | 'STAGE_2_FULL_GCP';
   loadWorkspace(): Promise<CommandWorkspaceState>;
@@ -13,7 +8,7 @@ export interface StorageAdapter {
   resetWorkspace(): Promise<CommandWorkspaceState>;
 }
 
-const DB_NAME = 'yantra_command_db_v1_1';
+const DB_NAME = 'yantra_command_db_v1_3';
 const STORE_NAME = 'workspace';
 const STATE_KEY = 'canonical_state';
 

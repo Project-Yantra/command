@@ -9,6 +9,8 @@ export default {
         rudraksha: '#5C4033',
         masi: '#1C1E21',
         agni: '#D8522B',
+        sage: '#4A6B5D',
+        gold: '#C88D28',
       },
       fontFamily: {
         serif: ['"EB Garamond"', 'Georgia', 'serif'],

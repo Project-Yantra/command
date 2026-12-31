@@ -12,6 +12,10 @@ export type ArtifactKind = 'PR' | 'PDF' | 'DOCX' | 'XLSX' | 'ZIP' | 'URL';
 
 export type RetrofitStatus = 'NATIVE' | 'PHASE_A_CONTROLLED' | 'PHASE_B_ANVAYA_COMPLETE';
 
+export type ThreadKind = 'CODE' | 'DOCS';
+
+export type RepoLockMode = 'SAFE_SEQUENTIAL' | 'PARALLEL_AUTO_REBASE';
+
 export interface SdkTile {
   id: string;
   order: number;
@@ -27,6 +31,22 @@ export interface AttachedSdkTile {
   commentOverride: string;
 }
 
+export interface ChatAttachment {
+  id: string;
+  name: string;
+  type: string;
+  sizeLabel: string;
+  dataUrl?: string;
+}
+
+export interface ThreadMessage {
+  id: string;
+  sender: 'USER' | 'COMMAND';
+  text: string;
+  attachments?: ChatAttachment[];
+  createdAt: string;
+}
+
 export interface MemoryPromotion {
   id: string;
   targetBlock: MemoryBlockType;
@@ -36,15 +56,26 @@ export interface MemoryPromotion {
   createdAt: string;
 }
 
+export interface BacklogItem {
+  id: string;
+  kind: 'BUG' | 'FEATURE';
+  title: string;
+  status: 'OPEN' | 'BUNDLED' | 'DONE';
+  createdAt: string;
+}
+
 export interface ThreadState {
   id: string;
   projectId: string;
   title: string;
+  kind: ThreadKind;
   status: 'ACTIVE' | 'ARCHIVED';
   transcript: string;
+  messages: ThreadMessage[];
   attachedTiles: AttachedSdkTile[];
   selectedWorker: WorkerRoute;
   bundleRetrofitTicketId: string | null;
+  bundledBacklogIds: string[];
   pendingPromotions: MemoryPromotion[];
   updatedAt: string;
 }
@@ -74,18 +105,23 @@ export interface Project {
   githubRepo: string;
   driveFolder: string;
   retrofitStatus: RetrofitStatus;
+  repoLockMode: RepoLockMode;
   monthlyBudgetCapUsd: number;
+  spentUsd: number;
   memory: ProjectMemoryVault;
   retrofitBacklog: RetrofitTicket[];
+  backlog: BacklogItem[];
 }
 
 export interface JobRecord {
   id: string;
   projectId: string;
   threadId: string;
+  threadTitle: string;
   objective: string;
   worker: WorkerRoute;
-  status: 'QUEUED' | 'RUNNING' | 'COMPLETED' | 'NEEDS_APPROVAL';
+  status: 'QUEUED' | 'RUNNING' | 'COMPLETED';
+  queueNote?: string;
   estimatedCostUsd: number;
   tokensSaved: number;
   attachedTileIds: string[];

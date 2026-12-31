@@ -22,10 +22,9 @@ export const ArtifactsShelf: React.FC<ArtifactsShelfProps> = ({ artifacts, onTog
       return;
     }
     const blob = new Blob(
-      [`Yantra Command Stage 1 Placeholder Artifact
-File: ${item.filename}
-Version: ${item.version}
-Linter: PASS`],
+      [
+        `Yantra Command Stage 1 Placeholder Artifact\nFile: ${item.filename}\nVersion: ${item.version}\nLinter: PASS`,
+      ],
       { type: 'text/plain;charset=utf-8' }
     );
     const url = URL.createObjectURL(blob);
@@ -37,7 +36,7 @@ Linter: PASS`],
   };
 
   return (
-    <section className="rounded-lg border border-rudraksha/25 bg-vibhuti/40 p-4">
+    <section className="rounded-lg border border-rudraksha/25 bg-shweta p-4 shadow-sm">
       <div className="mb-3 flex flex-wrap items-center justify-between gap-2 border-b border-rudraksha/15 pb-2">
         <div>
           <p className="font-telemetry text-[10px] uppercase tracking-widest text-rudraksha">
@@ -52,8 +51,8 @@ Linter: PASS`],
               onClick={() => setFilter(f)}
               className={`rounded border px-2 py-0.5 font-telemetry text-[10px] ${
                 filter === f
-                  ? 'border-agni bg-agni text-shweta'
-                  : 'border-rudraksha/25 bg-shweta text-rudraksha hover:border-agni'
+                  ? 'border-masi bg-masi text-shweta'
+                  : 'border-rudraksha/25 bg-vibhuti/60 text-rudraksha hover:border-sage'
               }`}
             >
               {f}
@@ -67,34 +66,34 @@ Linter: PASS`],
           No artifacts match filter [{filter}].
         </p>
       ) : (
-        <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+        <div className="space-y-2">
           {visible.map((item) => (
             <div
               key={item.id}
-              className="flex items-center justify-between gap-2 rounded border border-rudraksha/20 bg-shweta p-2.5"
+              className="flex flex-wrap items-center justify-between gap-2 rounded border border-rudraksha/20 bg-vibhuti/40 p-3"
             >
-              <div className="min-w-0">
-                <div className="flex items-center gap-1.5">
-                  <span className="rounded bg-vibhuti px-1.5 py-0.5 font-telemetry text-[9px] font-bold text-rudraksha">
+              <div className="min-w-0 flex-1">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="rounded bg-shweta px-1.5 py-0.5 font-telemetry text-[10px] font-bold text-rudraksha border border-rudraksha/20">
                     {item.kind}
                   </span>
-                  <span className="truncate font-serif text-sm font-semibold text-masi">
+                  <span className="break-all font-serif text-base font-semibold text-masi">
                     {item.filename}
                   </span>
                 </div>
-                <div className="mt-1 flex items-center gap-2 font-telemetry text-[10px] text-rudraksha">
+                <div className="mt-1 flex flex-wrap items-center gap-3 font-telemetry text-[10px] text-rudraksha">
                   <span>{item.version}</span>
                   <span>• {item.createdAt}</span>
                   {item.linterPassed && (
-                    <span className="inline-flex items-center gap-0.5 text-masi">
-                      <CheckCircle2 className="h-3 w-3 text-agni" />
-                      0 drift
+                    <span className="inline-flex items-center gap-1 font-bold text-sage">
+                      <CheckCircle2 className="h-3 w-3" />
+                      0 drift PASS
                     </span>
                   )}
                 </div>
               </div>
 
-              <div className="flex shrink-0 items-center gap-1">
+              <div className="flex shrink-0 items-center gap-1.5">
                 <button
                   onClick={() => onTogglePin(item.id)}
                   className={`rounded p-1.5 ${
@@ -102,16 +101,16 @@ Linter: PASS`],
                   }`}
                   title={item.isPinned ? 'Unpin artifact' : 'Pin artifact'}
                 >
-                  <Pin className="h-3.5 w-3.5" />
+                  <Pin className="h-4 w-4" />
                 </button>
                 <button
                   onClick={() => handleOpen(item)}
-                  className="inline-flex items-center gap-1 rounded border border-rudraksha/25 bg-vibhuti px-2 py-1 font-telemetry text-[10px] text-masi hover:border-agni"
+                  className="inline-flex items-center gap-1 rounded border border-sage/40 bg-sage/10 px-2.5 py-1 font-telemetry text-[11px] font-bold text-sage hover:bg-sage hover:text-shweta"
                 >
                   {item.url.startsWith('http') ? (
-                    <ExternalLink className="h-3 w-3" />
+                    <ExternalLink className="h-3.5 w-3.5" />
                   ) : (
-                    <Download className="h-3 w-3" />
+                    <Download className="h-3.5 w-3.5" />
                   )}
                   1-Tap
                 </button>
