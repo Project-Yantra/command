@@ -105,13 +105,10 @@ export const INITIAL_WORKSPACE_STATE: CommandWorkspaceState = {
       monthlyBudgetCapUsd: 5.0,
       memory: {
         VISION: 'Anchor delivers turnkey sovereign AI & DLC datacenter advisory decks, sizing calculators, and executive briefs with zero styling drift.',
-        DECISIONS: '- Use 6-year IT CapEx lifespan, no Year-3 silicon refresh.
-- Default to Ultra Queue ($0 API) for multi-file refactors.
-- Keep calculation math decoupled from UI views.',
+        DECISIONS: '- Use 6-year IT CapEx lifespan, no Year-3 silicon refresh.\n- Default to Ultra Queue ($0 API) for multi-file refactors.\n- Keep calculation math decoupled from UI views.',
         AGENTS_MD: 'Always verify live Excel formulas; never mention headcount reduction on customer-facing decks; use agent/* branches.',
         BRAND_RULES: 'Corporate B2B airlock: Tosh A Black headers + Roboto body for decks; Sutra Dhyan for internal monographs.',
-        CHANGELOG: '- 2026-12-31: Completed Phase A Setu Retrofit Audit (2 Anvaya seams queued).
-- 2026-12-29: Merged PR #41 voice-stall guard.',
+        CHANGELOG: '- 2026-12-31: Completed Phase A Setu Retrofit Audit (2 Anvaya seams queued).\n- 2026-12-29: Merged PR #41 voice-stall guard.',
       },
       retrofitBacklog: [
         {
@@ -143,8 +140,7 @@ export const INITIAL_WORKSPACE_STATE: CommandWorkspaceState = {
       monthlyBudgetCapUsd: 5.0,
       memory: {
         VISION: 'Unified reading and research cockpit for Pixel 10 Fold & iPad across PDF, ePub, DOCX, web/X clips, and Indic TTS.',
-        DECISIONS: '- Target Pixel Fold & iPad PWA/APK rather than separate e-ink hardware.
-- Use Sanchaya staleness-check pattern as reference for anvaya.storage.',
+        DECISIONS: '- Target Pixel Fold & iPad PWA/APK rather than separate e-ink hardware.\n- Use Sanchaya staleness-check pattern as reference for anvaya.storage.',
         AGENTS_MD: 'Preserve full-screen reading mode, collapsible HUD, and Sarvam/Gemini TTS hooks.',
         BRAND_RULES: 'Sutra Dhyan two-voice (EB Garamond + Space Mono), Shweta Robe #FAF8F3.',
         CHANGELOG: '- 2026-12-31: v1.0.24 build verified on Pixel 10 Fold.',
@@ -225,8 +221,7 @@ export const INITIAL_WORKSPACE_STATE: CommandWorkspaceState = {
       monthlyBudgetCapUsd: 5.0,
       memory: {
         VISION: 'Enterprise sovereign AI platform architected for Mumbai (asia-south1) spin-off with Kosh multi-provider routing.',
-        DECISIONS: '- Strict brand airlock from personal B2C Sutra projects.
-- Support open-weight models (Gemma, Mistral, Sarvam).',
+        DECISIONS: '- Strict brand airlock from personal B2C Sutra projects.\n- Support open-weight models (Gemma, Mistral, Sarvam).',
         AGENTS_MD: 'Never reference personal Sutra branding in Medhava deliverables.',
         BRAND_RULES: 'Medhava B2B airlocked identity (medhava_b2b_v1.0).',
         CHANGELOG: '- 2026-12-29: Completed Phase A read-only audit.',
@@ -253,8 +248,7 @@ export const INITIAL_WORKSPACE_STATE: CommandWorkspaceState = {
       monthlyBudgetCapUsd: 5.0,
       memory: {
         VISION: 'Zero-maintenance private Sutra intranet combining a static Google Sites shell with live embedded Drive folders and Sutra_Master_Index Sheet.',
-        DECISIONS: '- Wave 1 flagship deliverable for Yantra Command.
-- Every verified artifact auto-mirrors to Drive.',
+        DECISIONS: '- Wave 1 flagship deliverable for Yantra Command.\n- Every verified artifact auto-mirrors to Drive.',
         AGENTS_MD: 'Maintain Sutra_Master_Index schema: Project, Category, Tags, Version, Status, Date, Drive Link.',
         BRAND_RULES: 'Sutra Dhyan Five Mineral Pigments.',
         CHANGELOG: '- 2026-12-31: Intranet CMS blueprint locked in v1.1.',
@@ -342,8 +336,7 @@ export const INITIAL_WORKSPACE_STATE: CommandWorkspaceState = {
       tokensSaved: 42000,
       attachedTileIds: ['anvaya-sync', 'yantra-pdf'],
       bundledRetrofitSeam: 'anvaya.storage',
-      runPacketMd: '# Run Packet JOB-042
-Queued for Antigravity Ultra ($0 API).',
+      runPacketMd: '# Run Packet JOB-042\nQueued for Antigravity Ultra ($0 API).',
       createdAt: '2026-12-31T10:25:00Z',
     },
     {
@@ -356,8 +349,7 @@ Queued for Antigravity Ultra ($0 API).',
       estimatedCostUsd: 0.0,
       tokensSaved: 68500,
       attachedTileIds: ['setu-bridge'],
-      runPacketMd: '# Run Packet JOB-041
-Completed read-only audit.',
+      runPacketMd: '# Run Packet JOB-041\nCompleted read-only audit.',
       createdAt: '2026-12-31T08:15:00Z',
     },
   ],

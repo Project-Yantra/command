@@ -35,8 +35,7 @@ export const RetrofitWizardModal: React.FC<RetrofitWizardModalProps> = ({
       monthlyBudgetCapUsd: 5.0,
       memory: {
         VISION: `${name.trim()} onboarded into Yantra Command via non-breaking Phase A Retrofit.`,
-        DECISIONS: '- Phase A read-only audit complete; live app untouched.
-- Queue Anvaya adapter swaps for next planned feature branch.',
+        DECISIONS: '- Phase A read-only audit complete; live app untouched.\n- Queue Anvaya adapter swaps for next planned feature branch.',
         AGENTS_MD: 'Use agent/* branches and Strangler-Fig thin adapters; preserve existing user keys and data.',
         BRAND_RULES: 'Retain existing brand identity until explicitly updated via House-Style Pack.',
         CHANGELOG: `- ${new Date().toISOString().slice(0, 10)}: Phase A Setu Audit completed; 3 Anvaya seams queued.`,
