@@ -1,11 +1,15 @@
 import React from 'react';
 import { MudraState } from '../types/command';
 import { APP_VERSION } from '../data/seedData';
-import { Info, Coins, HelpCircle, Activity } from 'lucide-react';
+import { Info, Coins, HelpCircle, Plane, Wifi, WifiOff, RefreshCw } from 'lucide-react';
 
 interface HeaderCreditPulseProps {
   mudra: MudraState;
-  activeJobCount: number;
+  isOffline: boolean;
+  flightModeSimulated: boolean;
+  pendingSyncCount: number;
+  onToggleFlightMode: () => void;
+  onSyncNow: () => void;
   onGoHome: () => void;
   onOpenAbout: () => void;
   onOpenGuide: () => void;
@@ -14,7 +18,11 @@ interface HeaderCreditPulseProps {
 
 export const HeaderCreditPulse: React.FC<HeaderCreditPulseProps> = ({
   mudra,
-  activeJobCount,
+  isOffline,
+  flightModeSimulated,
+  pendingSyncCount,
+  onToggleFlightMode,
+  onSyncNow,
   onGoHome,
   onOpenAbout,
   onOpenGuide,
@@ -49,15 +57,46 @@ export const HeaderCreditPulse: React.FC<HeaderCreditPulseProps> = ({
             </div>
             <div className="flex items-center gap-2 font-telemetry text-[10px] uppercase tracking-wider text-rudraksha">
               <span>AGENTIC CONTROL PLANE</span>
-              <span className="hidden items-center gap-1 text-sage sm:inline-flex">
-                <Activity className="h-3 w-3" />
-                {activeJobCount > 0 ? `${activeJobCount} QUEUED` : 'ALL AGENTS READY'}
-              </span>
             </div>
           </div>
         </button>
 
-        <div className="flex items-center gap-1.5 sm:gap-2">
+        <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
+          {/* Online / Offline + Flight Mode Toggle */}
+          <button
+            onClick={onToggleFlightMode}
+            className={`inline-flex items-center gap-1.5 rounded border px-2.5 py-1.5 font-telemetry text-[10px] font-bold uppercase transition ${
+              isOffline
+                ? 'border-gold bg-gold/20 text-masi'
+                : 'border-sage/35 bg-sage/10 text-sage hover:border-sage'
+            }`}
+            title="Toggle Flight Mode (Offline Outbox Simulation)"
+          >
+            {isOffline ? (
+              <>
+                <Plane className="h-3.5 w-3.5 text-agni" />
+                <span>{flightModeSimulated ? 'FLIGHT MODE' : 'OFFLINE'}</span>
+                <WifiOff className="h-3 w-3 text-rudraksha" />
+              </>
+            ) : (
+              <>
+                <Wifi className="h-3.5 w-3.5" />
+                <span>ONLINE</span>
+              </>
+            )}
+          </button>
+
+          {/* Sync Now button when offline outbox has pending items and device is online */}
+          {pendingSyncCount > 0 && !isOffline && (
+            <button
+              onClick={onSyncNow}
+              className="inline-flex items-center gap-1 rounded bg-agni px-2.5 py-1.5 font-telemetry text-[10px] font-bold uppercase text-shweta shadow-sm hover:opacity-90"
+            >
+              <RefreshCw className="h-3 w-3" />
+              Sync Now ({pendingSyncCount})
+            </button>
+          )}
+
           <button
             onClick={onToggleMudraBanner}
             className="flex items-center gap-2 rounded border border-sage/35 bg-sage/10 px-2.5 py-1.5 text-left transition hover:border-sage"

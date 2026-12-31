@@ -37,6 +37,8 @@ export const RetrofitWizardModal: React.FC<RetrofitWizardModalProps> = ({
       zdrRequired,
       monthlyBudgetCapUsd: 5.0,
       spentUsd: 0.0,
+      summaryMd: `# ${name.trim()} — Living Project Summary\n\nOnboarded via Phase A Read-Only Setu Audit. Zero source edits made; 3 Anvaya seams queued for Phase B.`,
+      library: [],
       memory: {
         VISION: `${name.trim()} onboarded into Yantra Command via non-breaking Phase A Retrofit.`,
         DECISIONS: '- Phase A read-only audit complete; live app untouched.\n- Queue Anvaya adapter swaps for next planned feature branch.',
@@ -44,6 +46,7 @@ export const RetrofitWizardModal: React.FC<RetrofitWizardModalProps> = ({
         BRAND_RULES: 'Retain existing brand identity until explicitly updated via House-Style Pack.',
         CHANGELOG: `- ${new Date().toISOString().slice(0, 10)}: Phase A Setu Audit completed; 3 Anvaya seams queued.`,
       },
+      pendingPromotions: [],
       retrofitBacklog: [
         {
           id: `rt-${slug}-auth`,
@@ -70,7 +73,19 @@ export const RetrofitWizardModal: React.FC<RetrofitWizardModalProps> = ({
           status: 'QUEUED',
         },
       ],
-      backlog: [],
+      register: [],
+      activeJobSheet: {
+        title: `${name.trim()} — Initial Feature / Retrofit Task`,
+        instructions: '',
+        acceptanceCriteria: '',
+        assignedRegisterIds: [],
+        attachedTiles: [{ tileId: 'setu-bridge', commentOverride: '' }],
+        urgency: 'ASYNC_ZERO_COST',
+        routeOverride: null,
+        agentOverride: null,
+        modelOverride: null,
+        bundleRetrofitTicketId: `rt-${slug}-auth`,
+      },
     };
     onCompleteRetrofit(newProject);
     onClose();
@@ -161,7 +176,7 @@ export const RetrofitWizardModal: React.FC<RetrofitWizardModalProps> = ({
                 Setu Read-Only Audit Complete (0 files modified)
               </div>
               <ul className="mt-2 list-disc space-y-1 pl-5 text-xs text-masi/85">
-                <li>Drafted &lt;4k Living Memory Vault + AGENTS.md</li>
+                <li>Drafted SUMMARY.md + &lt;4k Living Memory Vault</li>
                 <li>Detected 3 legacy seams queued for Phase B: <code className="font-telemetry">anvaya.auth</code>, <code className="font-telemetry">anvaya.vault</code>, <code className="font-telemetry">anvaya.storage</code></li>
               </ul>
             </div>

@@ -20,58 +20,36 @@ export const QuickGuideModal: React.FC<QuickGuideModalProps> = ({ onClose }) => 
         <div className="flex items-center gap-2 text-sage">
           <Compass className="h-5 w-5" />
           <span className="font-telemetry text-[11px] uppercase tracking-widest">
-            C2 / PSAP DISPATCH GUIDE • v1.4
+            C2 / PSAP LIFECYCLE GUIDE • v1.5
           </span>
         </div>
         <h2 className="mt-1 font-serif text-2xl font-semibold text-masi">
-          How to Read &amp; Use Yantra Command
+          5-Stage Project Flow &amp; Flight Mode
         </h2>
 
         <div className="mt-4 space-y-3 text-sm leading-relaxed text-masi/90">
           <div className="rounded border border-rudraksha/20 bg-vibhuti/60 p-3">
             <p className="font-telemetry text-[10px] font-bold uppercase text-rudraksha">
-              Two-Level Command &amp; Dispatch Flow
+              Left-to-Right Project Cockpit
             </p>
-            <p className="mt-1">
-              <strong>1. Command Dashboard:</strong> Top-level view of your portfolio, combined Mudra FinOps
-              budget, active agents, and global queue. Tap any project to drill down.
-            </p>
-            <p className="mt-1">
-              <strong>2. Project Cockpit:</strong> Shows that project&apos;s own HUD (budget, Repo Lock, threads),
-              the thread conversation + 3-Axis Task Profiler in the center, and tabbed activities below.
-            </p>
+            <ol className="mt-1.5 list-decimal space-y-1 pl-5 text-xs">
+              <li><strong>Brief &amp; Library:</strong> Living <code>SUMMARY.md</code>, uploaded PRDs/specs, and Project Brain.</li>
+              <li><strong>Discussions:</strong> 3 async lanes (<code>REQ</code>, <code>FEAT</code>, <code>BUG</code> linked to parent) with 1-tap Log to Register.</li>
+              <li><strong>Register:</strong> Traceable ledger showing <em>Last Handled By</em> &amp; <em>Closed By</em>. Select items and push to Job Sheet.</li>
+              <li><strong>Job Sheet:</strong> Editable task instructions, auto-matched Yantra SDKs, 3-Axis Task Profiler, and Dispatch.</li>
+              <li><strong>Results &amp; Telemetry:</strong> Job status, Mudra spend, and 1-tap Artifacts Shelf.</li>
+            </ol>
           </div>
 
           <div className="rounded border border-sage/30 bg-sage/10 p-3">
             <p className="font-telemetry text-[10px] font-bold uppercase text-sage">
-              3-Axis Task Profiler &amp; OpenRouter Fallback
+              Flight Mode (Offline-First PWA)
             </p>
             <p className="mt-1 text-xs">
-              Every task is automatically profiled across <strong>Route</strong>, <strong>Agent</strong>, and{' '}
-              <strong>Cheapest-Capable Model</strong> (T0 Deterministic → T1 Focused → T2 Standard → T3 Frontier).
-              Zero-cost execution and direct Google $40 credits always run ahead of OpenRouter; B2B projects
-              (Anchor, Medhava) enforce OpenRouter ZDR automatically. You can override any axis on demand.
+              Tap <strong>Cache for Flight</strong> on the Dashboard before boarding. Toggle <strong>ONLINE / FLIGHT MODE</strong> in
+              the header to work offline—jobs save to your local IndexedDB Outbox as <code>PENDING SYNC</code> and flush via{' '}
+              <strong>Sync Now</strong> when you land.
             </p>
-          </div>
-
-          <div className="rounded border border-rudraksha/20 bg-shweta p-3">
-            <p className="font-telemetry text-[10px] font-bold uppercase text-rudraksha">
-              Mineral Colour Key
-            </p>
-            <ul className="mt-1.5 space-y-1 text-xs">
-              <li>
-                <span className="mr-2 inline-block h-2.5 w-2.5 rounded-full bg-sage" />
-                <strong>Prana Sage Green:</strong> Safe, $0 Free, Included SDKs, Approved, 0-drift Pass.
-              </li>
-              <li>
-                <span className="mr-2 inline-block h-2.5 w-2.5 rounded-full bg-gold" />
-                <strong>Assay Gold:</strong> Pending Promotion Gate, Queued jobs, Phase B Retrofit items.
-              </li>
-              <li>
-                <span className="mr-2 inline-block h-2.5 w-2.5 rounded-full bg-agni" />
-                <strong>Vermilion Agni:</strong> Active thread, &gt;$1.00 Mudra Cost Gate warning, Primary Dispatch.
-              </li>
-            </ul>
           </div>
         </div>
       </div>

@@ -29,9 +29,13 @@ export type ArtifactKind = 'PR' | 'PDF' | 'DOCX' | 'XLSX' | 'ZIP' | 'URL';
 
 export type RetrofitStatus = 'NATIVE' | 'PHASE_A_CONTROLLED' | 'PHASE_B_ANVAYA_COMPLETE';
 
-export type ThreadKind = 'CODE' | 'DOCS';
+export type ThreadLane = 'REQ' | 'FEAT' | 'BUG';
 
 export type RepoLockMode = 'SAFE_SEQUENTIAL' | 'PARALLEL_AUTO_REBASE';
+
+export type RegisterItemKind = 'REQ' | 'FEAT' | 'BUG';
+
+export type RegisterItemStatus = 'OPEN' | 'IN_PROGRESS' | 'PARTIAL' | 'CLOSED';
 
 export interface SdkTile {
   id: string;
@@ -73,31 +77,49 @@ export interface MemoryPromotion {
   createdAt: string;
 }
 
-export interface BacklogItem {
+export interface RegisterItem {
   id: string;
-  kind: 'BUG' | 'FEATURE';
+  code: string;
+  kind: RegisterItemKind;
   title: string;
-  status: 'OPEN' | 'BUNDLED' | 'DONE';
+  linkedParentCode?: string;
+  status: RegisterItemStatus;
+  lastHandledByJobId?: string;
+  closedByJobId?: string;
   createdAt: string;
 }
 
-export interface ThreadState {
+export interface LibraryDoc {
+  id: string;
+  name: string;
+  kind: 'PRD' | 'BLUEPRINT' | 'SPEC' | 'NOTES';
+  sizeLabel: string;
+  uploadedAt: string;
+  excerpt: string;
+}
+
+export interface DiscussionThread {
   id: string;
   projectId: string;
   title: string;
-  kind: ThreadKind;
+  lane: ThreadLane;
+  linkedParentCode?: string;
   status: 'ACTIVE' | 'ARCHIVED';
-  transcript: string;
   messages: ThreadMessage[];
+  updatedAt: string;
+}
+
+export interface JobSheetDraft {
+  title: string;
+  instructions: string;
+  acceptanceCriteria: string;
+  assignedRegisterIds: string[];
   attachedTiles: AttachedSdkTile[];
   urgency: UrgencyMode;
   routeOverride: RouteOption | null;
   agentOverride: AgentOption | null;
   modelOverride: ModelOption | null;
   bundleRetrofitTicketId: string | null;
-  bundledBacklogIds: string[];
-  pendingPromotions: MemoryPromotion[];
-  updatedAt: string;
 }
 
 export interface RetrofitTicket {
@@ -129,23 +151,27 @@ export interface Project {
   zdrRequired: boolean;
   monthlyBudgetCapUsd: number;
   spentUsd: number;
+  summaryMd: string;
+  library: LibraryDoc[];
   memory: ProjectMemoryVault;
+  pendingPromotions: MemoryPromotion[];
   retrofitBacklog: RetrofitTicket[];
-  backlog: BacklogItem[];
+  register: RegisterItem[];
+  activeJobSheet: JobSheetDraft;
 }
 
 export interface JobRecord {
   id: string;
   projectId: string;
-  threadId: string;
-  threadTitle: string;
+  title: string;
   objective: string;
+  assignedRegisterCodes: string[];
   complexityTier: TaskComplexity;
   route: RouteOption;
   agentLabel: string;
   modelLabel: string;
   zdrEnforced: boolean;
-  status: 'QUEUED' | 'RUNNING' | 'COMPLETED';
+  status: 'PENDING_SYNC' | 'QUEUED' | 'RUNNING' | 'COMPLETED';
   queueNote?: string;
   estimatedCostUsd: number;
   tokensSaved: number;
@@ -158,7 +184,7 @@ export interface JobRecord {
 export interface ArtifactItem {
   id: string;
   projectId: string;
-  threadId: string;
+  jobId?: string;
   kind: ArtifactKind;
   filename: string;
   version: string;
@@ -179,8 +205,9 @@ export interface MudraState {
 
 export interface CommandWorkspaceState {
   projects: Project[];
-  threads: ThreadState[];
+  discussions: DiscussionThread[];
   jobs: JobRecord[];
   artifacts: ArtifactItem[];
   mudra: MudraState;
+  lastFlightCacheAt: string | null;
 }

@@ -1,54 +1,65 @@
 import React, { useEffect, useState } from 'react';
 import {
-  AgentOption,
   ChatAttachment,
   CommandWorkspaceState,
+  DiscussionThread,
+  JobSheetDraft,
+  LibraryDoc,
   MemoryBlockType,
-  ModelOption,
   Project,
-  RouteOption,
-  ThreadKind,
-  ThreadState,
-  UrgencyMode,
+  RegisterItemKind,
+  RegisterItemStatus,
+  ThreadLane,
 } from './types/command';
 import { INITIAL_WORKSPACE_STATE } from './data/seedData';
 import { storageAdapter } from './storage/storageAdapter';
-import { AGENT_META, MODEL_META, profileTask } from './utils/taskProfiler';
+import {
+  AGENT_META,
+  MODEL_META,
+  profileJobSheet,
+  suggestSdkIdsFromText,
+} from './utils/taskProfiler';
 import { HeaderCreditPulse } from './components/HeaderCreditPulse';
 import { ProjectHub } from './components/ProjectHub';
+import { BriefLibraryTab } from './components/BriefLibraryTab';
+import { DiscussionsTab } from './components/DiscussionsTab';
+import { RegisterTab } from './components/RegisterTab';
+import { JobSheetTab } from './components/JobSheetTab';
+import { ResultsTelemetryTab } from './components/ResultsTelemetryTab';
 import { SdkPalette } from './components/SdkPalette';
-import { MemoryVaultPanel } from './components/MemoryVaultPanel';
-import { BacklogPanel } from './components/BacklogPanel';
-import { ArtifactsShelf } from './components/ArtifactsShelf';
-import { IntentCardPanel } from './components/IntentCardPanel';
-import { RamblerBar } from './components/RamblerBar';
 import { RetrofitWizardModal } from './components/RetrofitWizardModal';
-import { QueueAndLedgerPane } from './components/QueueAndLedgerPane';
 import { AboutModal } from './components/AboutModal';
 import { QuickGuideModal } from './components/QuickGuideModal';
-import {
-  ArrowLeft,
-  Lock,
-  Package,
-  Plus,
-  RotateCcw,
-  MessageSquare,
-  Paperclip,
-} from 'lucide-react';
+import { ArrowLeft, Lock, Package, RotateCcw } from 'lucide-react';
 
-type ActivityTab = 'BRAIN' | 'BACKLOG' | 'ARTIFACTS' | 'QUEUE';
+type ProjectTab = 'BRIEF' | 'DISCUSSIONS' | 'REGISTER' | 'JOB_SHEET' | 'RESULTS';
 
 export default function App() {
   const [state, setState] = useState<CommandWorkspaceState>(INITIAL_WORKSPACE_STATE);
   const [loaded, setLoaded] = useState(false);
   const [activeProjectId, setActiveProjectId] = useState<string | null>(null);
+  const [activeTab, setActiveTab] = useState<ProjectTab>('BRIEF');
   const [activeThreadId, setActiveThreadId] = useState<string | null>(null);
-  const [activityTab, setActivityTab] = useState<ActivityTab>('BRAIN');
   const [sdkDrawerOpen, setSdkDrawerOpen] = useState(false);
   const [showRetrofit, setShowRetrofit] = useState(false);
   const [showAbout, setShowAbout] = useState(false);
   const [showGuide, setShowGuide] = useState(false);
   const [showMudraAlert, setShowMudraAlert] = useState(false);
+  const [browserOffline, setBrowserOffline] = useState(!navigator.onLine);
+  const [flightModeSimulated, setFlightModeSimulated] = useState(false);
+
+  const isOffline = browserOffline || flightModeSimulated;
+
+  useEffect(() => {
+    const onOnline = () => setBrowserOffline(false);
+    const onOffline = () => setBrowserOffline(true);
+    window.addEventListener('online', onOnline);
+    window.addEventListener('offline', onOffline);
+    return () => {
+      window.removeEventListener('online', onOnline);
+      window.removeEventListener('offline', onOffline);
+    };
+  }, []);
 
   useEffect(() => {
     storageAdapter.loadWorkspace().then((data) => {
@@ -64,187 +75,205 @@ export default function App() {
   }, [state, loaded]);
 
   const activeProject = state.projects.find((p) => p.id === activeProjectId) || null;
-  const projectThreads = activeProject
-    ? state.threads.filter((t) => t.projectId === activeProject.id)
+  const projectDiscussions = activeProject
+    ? state.discussions.filter((d) => d.projectId === activeProject.id)
     : [];
-  const activeThread =
-    projectThreads.find((t) => t.id === activeThreadId) || projectThreads[0] || null;
   const projectJobs = activeProject
     ? state.jobs.filter((j) => j.projectId === activeProject.id)
     : [];
-  const activeGlobalQueueCount = state.jobs.filter((j) => j.status === 'QUEUED').length;
+  const pendingSyncCount = state.jobs.filter((j) => j.status === 'PENDING_SYNC').length;
 
-  const selectProject = (projectId: string) => {
-    setActiveProjectId(projectId);
-    setActivityTab('BRAIN');
-    const first = state.threads.find((t) => t.projectId === projectId);
-    if (first) {
-      setActiveThreadId(first.id);
-    } else {
-      const newThread: ThreadState = {
-        id: `th-${projectId}-${Date.now()}`,
-        projectId,
-        title: '#general',
-        kind: 'CODE',
-        status: 'ACTIVE',
-        transcript: '',
-        messages: [],
-        attachedTiles: [],
-        urgency: 'ASYNC_ZERO_COST',
-        routeOverride: null,
-        agentOverride: null,
-        modelOverride: null,
-        bundleRetrofitTicketId: null,
-        bundledBacklogIds: [],
-        pendingPromotions: [],
-        updatedAt: new Date().toISOString(),
-      };
-      setState((prev) => ({ ...prev, threads: [newThread, ...prev.threads] }));
-      setActiveThreadId(newThread.id);
-    }
-  };
-
-  const updateActiveThread = (updater: (t: ThreadState) => ThreadState) => {
-    if (!activeThread) return;
+  const updateProject = (projectId: string, updater: (p: Project) => Project) => {
     setState((prev) => ({
       ...prev,
-      threads: prev.threads.map((t) => (t.id === activeThread.id ? updater(t) : t)),
+      projects: prev.projects.map((p) => (p.id === projectId ? updater(p) : p)),
     }));
   };
 
-  const handleNewThread = () => {
-    if (!activeProject) return;
-    const raw = window.prompt('New thread name (e.g., #pricing-deck or #fix-login):', '#new-task');
-    if (!raw || !raw.trim()) return;
-    const isDocs = window.confirm('Is this a DOCS / PDF thread? (OK = DOCS, Cancel = CODE)');
-    const kind: ThreadKind = isDocs ? 'DOCS' : 'CODE';
-    const title = raw.trim().startsWith('#') ? raw.trim() : `#${raw.trim()}`;
-    const newThread: ThreadState = {
-      id: `th-${activeProject.id}-${Date.now()}`,
-      projectId: activeProject.id,
-      title,
-      kind,
-      status: 'ACTIVE',
-      transcript: '',
-      messages: [],
-      attachedTiles: [],
-      urgency: 'ASYNC_ZERO_COST',
-      routeOverride: null,
-      agentOverride: null,
-      modelOverride: null,
-      bundleRetrofitTicketId: null,
-      bundledBacklogIds: [],
-      pendingPromotions: [],
-      updatedAt: new Date().toISOString(),
-    };
-    setState((prev) => ({ ...prev, threads: [newThread, ...prev.threads] }));
-    setActiveThreadId(newThread.id);
+  const selectProject = (projectId: string) => {
+    setActiveProjectId(projectId);
+    setActiveTab('BRIEF');
+    const first = state.discussions.find((d) => d.projectId === projectId);
+    setActiveThreadId(first?.id ?? null);
   };
 
-  const handleToggleRepoLock = () => {
-    if (!activeProject) return;
+  const handleCacheForFlight = async () => {
+    try {
+      if (navigator.storage && navigator.storage.persist) {
+        await navigator.storage.persist();
+      }
+      await storageAdapter.saveWorkspace(state);
+    } catch {
+      // Fallback already persisted
+    }
+    const stamp = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+    setState((prev) => ({ ...prev, lastFlightCacheAt: `Today, ${stamp}` }));
+  };
+
+  const handleSyncNow = () => {
     setState((prev) => ({
       ...prev,
-      projects: prev.projects.map((p) =>
-        p.id === activeProject.id
-          ? {
-              ...p,
-              repoLockMode:
-                p.repoLockMode === 'SAFE_SEQUENTIAL' ? 'PARALLEL_AUTO_REBASE' : 'SAFE_SEQUENTIAL',
-            }
-          : p
+      jobs: prev.jobs.map((j) =>
+        j.status === 'PENDING_SYNC' ? { ...j, status: 'QUEUED', queueNote: 'SYNCED' } : j
       ),
     }));
   };
 
-  const handleSendMessage = (text: string, attachments: ChatAttachment[]) => {
-    if (!activeThread) return;
+  const handleCreateThread = (lane: ThreadLane, title: string, linkedParentCode?: string) => {
+    if (!activeProject) return;
+    const newThread: DiscussionThread = {
+      id: `disc-${activeProject.id}-${Date.now()}`,
+      projectId: activeProject.id,
+      title,
+      lane,
+      linkedParentCode,
+      status: 'ACTIVE',
+      messages: [],
+      updatedAt: new Date().toISOString(),
+    };
+    setState((prev) => ({ ...prev, discussions: [newThread, ...prev.discussions] }));
+    setActiveThreadId(newThread.id);
+  };
+
+  const handleSendMessage = (threadId: string, text: string, attachments: ChatAttachment[]) => {
     const now = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-    updateActiveThread((t) => ({
-      ...t,
-      transcript: text || t.transcript,
-      messages: [
-        ...t.messages,
+    setState((prev) => ({
+      ...prev,
+      discussions: prev.discussions.map((d) =>
+        d.id === threadId
+          ? {
+              ...d,
+              messages: [
+                ...d.messages,
+                {
+                  id: `msg-${Date.now()}`,
+                  sender: 'USER',
+                  text: text || '(Attached files)',
+                  attachments,
+                  createdAt: now,
+                },
+                {
+                  id: `msg-${Date.now() + 1}`,
+                  sender: 'COMMAND',
+                  text: isOffline
+                    ? 'Saved locally in Flight Mode. Ready to Log to Register or append to SUMMARY.md.'
+                    : 'Captured in thread. Use "Log to Register" when ready to track or push to a Job Sheet.',
+                  createdAt: now,
+                },
+              ],
+            }
+          : d
+      ),
+    }));
+  };
+
+  const handleAddRegisterItem = (
+    kind: RegisterItemKind,
+    title: string,
+    linkedParentCode?: string
+  ) => {
+    if (!activeProject) return;
+    const nextNum = activeProject.register.filter((r) => r.kind === kind).length + 1;
+    const code = `${kind}-${String(nextNum).padStart(2, '0')}`;
+    updateProject(activeProject.id, (p) => ({
+      ...p,
+      register: [
         {
-          id: `msg-${Date.now()}`,
-          sender: 'USER',
-          text: text || '(Attached files)',
-          attachments,
-          createdAt: now,
+          id: `reg-${Date.now()}`,
+          code,
+          kind,
+          title,
+          linkedParentCode,
+          status: 'OPEN',
+          createdAt: new Date().toISOString().slice(0, 10),
         },
-        {
-          id: `msg-${Date.now() + 1}`,
-          sender: 'COMMAND',
-          text: `Task Profiler refreshed for ${t.title}. Review recommended Route/Agent/Model or dispatch below.`,
-          createdAt: now,
-        },
+        ...p.register,
       ],
     }));
   };
 
-  const handleToggleSdkTile = (tileId: string) => {
-    updateActiveThread((t) => {
-      const exists = t.attachedTiles.some((a) => a.tileId === tileId);
+  const handleLogToRegister = (thread: DiscussionThread, text: string) => {
+    handleAddRegisterItem(thread.lane, text.slice(0, 120), thread.linkedParentCode);
+    setActiveTab('REGISTER');
+  };
+
+  const handlePushToJobSheet = (itemIds: string[]) => {
+    if (!activeProject) return;
+    const items = activeProject.register.filter((r) => itemIds.includes(r.id));
+    const combined = items.map((i) => `${i.code}: ${i.title}`).join('\n');
+    const autoSdks = suggestSdkIdsFromText(combined);
+
+    updateProject(activeProject.id, (p) => {
+      const existingTileIds = new Set(p.activeJobSheet.attachedTiles.map((t) => t.tileId));
+      const addedTiles = autoSdks
+        .filter((id) => !existingTileIds.has(id))
+        .map((tileId) => ({ tileId, commentOverride: '' }));
+
       return {
-        ...t,
-        attachedTiles: exists
-          ? t.attachedTiles.filter((a) => a.tileId !== tileId)
-          : [...t.attachedTiles, { tileId, commentOverride: '' }],
+        ...p,
+        activeJobSheet: {
+          ...p.activeJobSheet,
+          title:
+            items.length === 1
+              ? `${items[0].code} — ${items[0].title.slice(0, 70)}`
+              : `Build & Fix (${items.map((i) => i.code).join(', ')})`,
+          instructions: p.activeJobSheet.instructions || combined,
+          assignedRegisterIds: itemIds,
+          attachedTiles: [...p.activeJobSheet.attachedTiles, ...addedTiles],
+        },
       };
     });
+    setActiveTab('JOB_SHEET');
   };
 
-  const handleUpdateSdkComment = (tileId: string, comment: string) => {
-    updateActiveThread((t) => ({
-      ...t,
-      attachedTiles: t.attachedTiles.map((a) =>
-        a.tileId === tileId ? { ...a, commentOverride: comment } : a
-      ),
-    }));
-  };
-
-  const handleToggleBacklogBundle = (backlogId: string) => {
-    updateActiveThread((t) => {
-      const exists = t.bundledBacklogIds.includes(backlogId);
+  const handleAutoMatchSdks = () => {
+    if (!activeProject) return;
+    const text = `${activeProject.activeJobSheet.title} ${activeProject.activeJobSheet.instructions}`;
+    const matched = suggestSdkIdsFromText(text);
+    updateProject(activeProject.id, (p) => {
+      const existing = new Set(p.activeJobSheet.attachedTiles.map((t) => t.tileId));
+      const added = matched
+        .filter((id) => !existing.has(id))
+        .map((tileId) => ({ tileId, commentOverride: '' }));
       return {
-        ...t,
-        bundledBacklogIds: exists
-          ? t.bundledBacklogIds.filter((id) => id !== backlogId)
-          : [...t.bundledBacklogIds, backlogId],
+        ...p,
+        activeJobSheet: {
+          ...p.activeJobSheet,
+          attachedTiles: [...p.activeJobSheet.attachedTiles, ...added],
+        },
       };
     });
   };
 
   const handleDispatchJob = () => {
-    if (!activeProject || !activeThread) return;
-    const profile = profileTask(activeProject, activeThread);
-    const jobNum = 43 + state.jobs.length;
-    const existingQueuedCode = projectJobs.find(
-      (j) => j.status === 'QUEUED' && j.threadId !== activeThread.id
+    if (!activeProject) return;
+    const profile = profileJobSheet(activeProject);
+    const jobId = `JOB-0${43 + state.jobs.length}`;
+    const assignedItems = activeProject.register.filter((r) =>
+      activeProject.activeJobSheet.assignedRegisterIds.includes(r.id)
     );
+    const existingQueued = projectJobs.find((j) => j.status === 'QUEUED');
     const queueNote =
-      activeThread.kind === 'CODE' &&
-      activeProject.repoLockMode === 'SAFE_SEQUENTIAL' &&
-      existingQueuedCode
-        ? `AFTER ${existingQueuedCode.threadTitle}`
+      !isOffline && activeProject.repoLockMode === 'SAFE_SEQUENTIAL' && existingQueued
+        ? `AFTER ${existingQueued.id}`
         : undefined;
 
     const newJob = {
-      id: `JOB-0${jobNum}`,
+      id: jobId,
       projectId: activeProject.id,
-      threadId: activeThread.id,
-      threadTitle: activeThread.title,
+      title: activeProject.activeJobSheet.title || 'Untitled Task',
       objective: profile.objective,
+      assignedRegisterCodes: assignedItems.map((i) => i.code),
       complexityTier: profile.complexity,
       route: profile.activeRoute,
       agentLabel: AGENT_META[profile.activeAgent].label,
       modelLabel: MODEL_META[profile.activeModel].label,
       zdrEnforced: profile.zdrEnforced,
-      status: 'QUEUED' as const,
+      status: isOffline ? ('PENDING_SYNC' as const) : ('QUEUED' as const),
       queueNote,
       estimatedCostUsd: profile.estimatedCostUsd,
       tokensSaved: profile.tokensSaved,
-      attachedTileIds: activeThread.attachedTiles.map((a) => a.tileId),
+      attachedTileIds: activeProject.activeJobSheet.attachedTiles.map((a) => a.tileId),
       bundledRetrofitSeam: profile.bundledRetrofitLabel ?? undefined,
       runPacketMd: profile.runPacketMd,
       createdAt: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
@@ -255,7 +284,15 @@ export default function App() {
       jobs: [newJob, ...prev.jobs],
       projects: prev.projects.map((p) =>
         p.id === activeProject.id
-          ? { ...p, spentUsd: Number((p.spentUsd + profile.estimatedCostUsd).toFixed(2)) }
+          ? {
+              ...p,
+              spentUsd: Number((p.spentUsd + profile.estimatedCostUsd).toFixed(2)),
+              register: p.register.map((r) =>
+                p.activeJobSheet.assignedRegisterIds.includes(r.id)
+                  ? { ...r, status: 'IN_PROGRESS', lastHandledByJobId: jobId }
+                  : r
+              ),
+            }
           : p
       ),
       mudra: {
@@ -264,100 +301,23 @@ export default function App() {
         tokensSavedTotal: prev.mudra.tokensSavedTotal + profile.tokensSaved,
       },
     }));
-    setActivityTab('QUEUE');
+    setActiveTab('RESULTS');
   };
 
-  const handleApprovePromotion = (promoId: string) => {
-    if (!activeProject || !activeThread) return;
-    const promo = activeThread.pendingPromotions.find((p) => p.id === promoId);
-    if (!promo) return;
+  const handleMarkJobCompleted = (jobId: string) => {
+    const job = state.jobs.find((j) => j.id === jobId);
+    if (!job) return;
     setState((prev) => ({
       ...prev,
+      jobs: prev.jobs.map((j) => (j.id === jobId ? { ...j, status: 'COMPLETED' } : j)),
       projects: prev.projects.map((p) =>
-        p.id === activeProject.id
+        p.id === job.projectId
           ? {
               ...p,
-              memory: {
-                ...p.memory,
-                [promo.targetBlock]: `${p.memory[promo.targetBlock]}\n${promo.proposedAddition}`,
-                CHANGELOG: `- ${new Date().toISOString().slice(0, 10)}: Promoted to ${promo.targetBlock}: ${promo.summary}\n${p.memory.CHANGELOG}`,
-              },
-            }
-          : p
-      ),
-      threads: prev.threads.map((t) =>
-        t.id === activeThread.id
-          ? {
-              ...t,
-              pendingPromotions: t.pendingPromotions.map((pr) =>
-                pr.id === promoId ? { ...pr, status: 'APPROVED' } : pr
-              ),
-            }
-          : t
-      ),
-    }));
-  };
-
-  const handleDismissPromotion = (promoId: string) => {
-    updateActiveThread((t) => ({
-      ...t,
-      pendingPromotions: t.pendingPromotions.map((pr) =>
-        pr.id === promoId ? { ...pr, status: 'DISMISSED' } : pr
-      ),
-    }));
-  };
-
-  const handleProposeDecision = (targetBlock: MemoryBlockType, text: string) => {
-    updateActiveThread((t) => ({
-      ...t,
-      pendingPromotions: [
-        {
-          id: `promo-${Date.now()}`,
-          targetBlock,
-          summary: text.slice(0, 80),
-          proposedAddition: `- ${text}`,
-          status: 'PENDING',
-          createdAt: new Date().toISOString(),
-        },
-        ...t.pendingPromotions,
-      ],
-    }));
-  };
-
-  const handleAddBacklogItem = (kind: 'BUG' | 'FEATURE', title: string) => {
-    if (!activeProject) return;
-    setState((prev) => ({
-      ...prev,
-      projects: prev.projects.map((p) =>
-        p.id === activeProject.id
-          ? {
-              ...p,
-              backlog: [
-                {
-                  id: `bg-${Date.now()}`,
-                  kind,
-                  title,
-                  status: 'OPEN',
-                  createdAt: new Date().toISOString().slice(0, 10),
-                },
-                ...p.backlog,
-              ],
-            }
-          : p
-      ),
-    }));
-  };
-
-  const handleToggleBacklogDone = (id: string) => {
-    if (!activeProject) return;
-    setState((prev) => ({
-      ...prev,
-      projects: prev.projects.map((p) =>
-        p.id === activeProject.id
-          ? {
-              ...p,
-              backlog: p.backlog.map((b) =>
-                b.id === id ? { ...b, status: b.status === 'DONE' ? 'OPEN' : 'DONE' } : b
+              register: p.register.map((r) =>
+                job.assignedRegisterCodes.includes(r.code)
+                  ? { ...r, status: 'CLOSED', lastHandledByJobId: jobId, closedByJobId: jobId }
+                  : r
               ),
             }
           : p
@@ -365,32 +325,19 @@ export default function App() {
     }));
   };
 
-  const handleTogglePin = (artifactId: string) => {
-    setState((prev) => ({
-      ...prev,
-      artifacts: prev.artifacts.map((a) =>
-        a.id === artifactId ? { ...a, isPinned: !a.isPinned } : a
-      ),
-    }));
-  };
-
-  const handleCompleteRetrofit = (newProject: Project) => {
-    setState((prev) => ({ ...prev, projects: [newProject, ...prev.projects] }));
-    selectProject(newProject.id);
-  };
-
-  const pendingPromoCount = activeThread
-    ? activeThread.pendingPromotions.filter((p) => p.status === 'PENDING').length
-    : 0;
-  const openBacklogCount = activeProject
-    ? activeProject.backlog.filter((b) => b.status === 'OPEN').length
+  const openRegisterCount = activeProject
+    ? activeProject.register.filter((r) => r.status !== 'CLOSED').length
     : 0;
 
   return (
     <div className="flex min-h-screen flex-col bg-vibhuti text-masi">
       <HeaderCreditPulse
         mudra={state.mudra}
-        activeJobCount={activeGlobalQueueCount}
+        isOffline={isOffline}
+        flightModeSimulated={flightModeSimulated}
+        pendingSyncCount={pendingSyncCount}
+        onToggleFlightMode={() => setFlightModeSimulated((v) => !v)}
+        onSyncNow={handleSyncNow}
         onGoHome={() => setActiveProjectId(null)}
         onOpenAbout={() => setShowAbout(true)}
         onOpenGuide={() => setShowGuide(true)}
@@ -399,7 +346,7 @@ export default function App() {
 
       {showMudraAlert && (
         <div className="border-b border-sage/30 bg-shweta px-4 py-2 text-center font-telemetry text-xs text-masi">
-          Mudra FinOps Active: $40.00/mo Ultra Credit • $5.00 Command Ops Cap • $35.00 Protected Runtime Key Ring-Fence • OpenRouter Default Fallback + ZDR for B2B.
+          Mudra FinOps Active: $40.00/mo Ultra Credit • $5.00 Command Ops Cap • $35.00 Protected Runtime Ring-Fence • OpenRouter Default Fallback + ZDR for B2B.
           <button
             onClick={() => storageAdapter.resetWorkspace().then(setState)}
             className="ml-3 inline-flex items-center gap-1 text-agni underline"
@@ -409,20 +356,22 @@ export default function App() {
         </div>
       )}
 
-      {!activeProject || !activeThread ? (
+      {!activeProject ? (
         <div className="flex-1">
           <ProjectHub
             projects={state.projects}
-            threads={state.threads}
+            discussions={state.discussions}
             jobs={state.jobs}
             mudra={state.mudra}
+            lastFlightCacheAt={state.lastFlightCacheAt}
+            onCacheForFlight={handleCacheForFlight}
             onSelectProject={selectProject}
             onOpenRetrofit={() => setShowRetrofit(true)}
           />
         </div>
       ) : (
         <>
-          {/* LEVEL 2: TOP PROJECT HUD */}
+          {/* LEVEL 2: PROJECT COCKPIT HUD + 5-STAGE LIFECYCLE TABS */}
           <div className="border-b border-rudraksha/25 bg-shweta px-3 py-2.5 shadow-sm sm:px-5">
             <div className="mx-auto max-w-5xl space-y-2.5">
               <div className="flex flex-wrap items-center justify-between gap-2">
@@ -438,9 +387,17 @@ export default function App() {
                     {activeProject.name}
                   </h2>
                   <button
-                    onClick={handleToggleRepoLock}
+                    onClick={() =>
+                      updateProject(activeProject.id, (p) => ({
+                        ...p,
+                        repoLockMode:
+                          p.repoLockMode === 'SAFE_SEQUENTIAL'
+                            ? 'PARALLEL_AUTO_REBASE'
+                            : 'SAFE_SEQUENTIAL',
+                      }))
+                    }
                     className="inline-flex items-center gap-1 rounded border border-sage/40 bg-sage/10 px-2 py-0.5 font-telemetry text-[10px] font-bold text-sage hover:bg-sage hover:text-shweta"
-                    title="Click to toggle Repo Sync Mode"
+                    title="Toggle Repo Sync Mode"
                   >
                     <Lock className="h-3 w-3" />
                     {activeProject.repoLockMode === 'SAFE_SEQUENTIAL'
@@ -451,7 +408,7 @@ export default function App() {
 
                 <div className="flex flex-wrap items-center gap-2">
                   <span className="rounded border border-rudraksha/20 bg-vibhuti px-2.5 py-1 font-telemetry text-[10px] text-masi">
-                    PROJECT SPEND: <strong>${activeProject.spentUsd.toFixed(2)}</strong> / $
+                    SPEND: <strong>${activeProject.spentUsd.toFixed(2)}</strong> / $
                     {activeProject.monthlyBudgetCapUsd.toFixed(0)}
                   </span>
                   <button
@@ -459,232 +416,200 @@ export default function App() {
                     className="inline-flex items-center gap-1.5 rounded border border-sage bg-sage px-3 py-1.5 font-telemetry text-[11px] font-bold uppercase text-shweta shadow-sm hover:opacity-90"
                   >
                     <Package className="h-3.5 w-3.5" />
-                    SDK Toolbox ({activeThread.attachedTiles.length}/9)
+                    SDK Toolbox ({activeProject.activeJobSheet.attachedTiles.length}/9)
                   </button>
                 </div>
               </div>
 
-              <div className="flex flex-wrap items-center gap-1.5">
-                {projectThreads.map((th) => (
+              {/* 5-Stage Lifecycle Navigation */}
+              <div className="flex flex-wrap gap-1.5 pt-0.5">
+                {(
+                  [
+                    { id: 'BRIEF', label: '1. Brief & Library' },
+                    { id: 'DISCUSSIONS', label: `2. Discussions (${projectDiscussions.length})` },
+                    { id: 'REGISTER', label: `3. Register (${openRegisterCount} open)` },
+                    { id: 'JOB_SHEET', label: '4. Job Sheet' },
+                    { id: 'RESULTS', label: `5. Results (${projectJobs.length})` },
+                  ] as Array<{ id: ProjectTab; label: string }>
+                ).map((t) => (
                   <button
-                    key={th.id}
-                    onClick={() => setActiveThreadId(th.id)}
-                    className={`inline-flex items-center gap-1.5 rounded border px-2.5 py-1 font-telemetry text-xs transition ${
-                      th.id === activeThread.id
+                    key={t.id}
+                    onClick={() => setActiveTab(t.id)}
+                    className={`rounded border px-3 py-1.5 font-telemetry text-xs transition ${
+                      activeTab === t.id
                         ? 'border-agni bg-agni font-bold text-shweta'
-                        : 'border-rudraksha/25 bg-vibhuti/60 text-masi hover:border-agni'
+                        : 'border-rudraksha/20 bg-vibhuti/60 text-masi hover:border-sage'
                     }`}
                   >
-                    <span>{th.title}</span>
-                    <span
-                      className={`rounded px-1 text-[9px] ${
-                        th.id === activeThread.id
-                          ? 'bg-shweta/20 text-shweta'
-                          : 'bg-shweta text-rudraksha'
-                      }`}
-                    >
-                      {th.kind}
-                    </span>
+                    {t.label}
                   </button>
                 ))}
-                <button
-                  onClick={handleNewThread}
-                  className="inline-flex items-center gap-1 rounded border border-dashed border-rudraksha/40 px-2.5 py-1 font-telemetry text-xs text-rudraksha hover:border-sage hover:text-sage"
-                >
-                  <Plus className="h-3.5 w-3.5" />
-                  New Thread
-                </button>
               </div>
             </div>
           </div>
 
-          {/* MAIN WORKSPACE */}
-          <main className="mx-auto w-full max-w-5xl flex-1 space-y-4 px-3 py-4 sm:px-5">
-            {/* Thread Chat Feed */}
-            <section className="rounded-lg border border-rudraksha/25 bg-shweta p-3.5 shadow-sm">
-              <div className="mb-2 flex items-center justify-between border-b border-rudraksha/15 pb-1.5">
-                <span className="inline-flex items-center gap-1.5 font-telemetry text-[10px] uppercase tracking-widest text-rudraksha">
-                  <MessageSquare className="h-3.5 w-3.5 text-sage" />
-                  Thread Conversation ({activeThread.title})
-                </span>
-                <span className="font-telemetry text-[10px] text-rudraksha">
-                  {activeThread.messages.length} messages
-                </span>
-              </div>
+          {/* FOCUSED WORK AREA (1 Tab at a Time — Zero Vertical Clutter) */}
+          <main className="mx-auto w-full max-w-5xl flex-1 px-3 py-4 sm:px-5">
+            {activeTab === 'BRIEF' && (
+              <BriefLibraryTab
+                project={activeProject}
+                onUpdateSummary={(summaryMd) =>
+                  updateProject(activeProject.id, (p) => ({ ...p, summaryMd }))
+                }
+                onAddLibraryDoc={(doc: LibraryDoc) =>
+                  updateProject(activeProject.id, (p) => ({ ...p, library: [doc, ...p.library] }))
+                }
+                onApprovePromotion={(promoId) =>
+                  updateProject(activeProject.id, (p) => {
+                    const promo = p.pendingPromotions.find((pr) => pr.id === promoId);
+                    if (!promo) return p;
+                    return {
+                      ...p,
+                      memory: {
+                        ...p.memory,
+                        [promo.targetBlock]: `${p.memory[promo.targetBlock]}\n${promo.proposedAddition}`,
+                        CHANGELOG: `- ${new Date().toISOString().slice(0, 10)}: Promoted to ${promo.targetBlock}: ${promo.summary}\n${p.memory.CHANGELOG}`,
+                      },
+                      pendingPromotions: p.pendingPromotions.map((pr) =>
+                        pr.id === promoId ? { ...pr, status: 'APPROVED' } : pr
+                      ),
+                    };
+                  })
+                }
+                onDismissPromotion={(promoId) =>
+                  updateProject(activeProject.id, (p) => ({
+                    ...p,
+                    pendingPromotions: p.pendingPromotions.map((pr) =>
+                      pr.id === promoId ? { ...pr, status: 'DISMISSED' } : pr
+                    ),
+                  }))
+                }
+                onProposeDecision={(targetBlock: MemoryBlockType, text: string) =>
+                  updateProject(activeProject.id, (p) => ({
+                    ...p,
+                    pendingPromotions: [
+                      {
+                        id: `promo-${Date.now()}`,
+                        targetBlock,
+                        summary: text.slice(0, 80),
+                        proposedAddition: `- ${text}`,
+                        status: 'PENDING',
+                        createdAt: new Date().toISOString(),
+                      },
+                      ...p.pendingPromotions,
+                    ],
+                  }))
+                }
+              />
+            )}
 
-              {activeThread.messages.length === 0 ? (
-                <p className="py-2 text-center font-telemetry text-xs text-rudraksha">
-                  No messages in {activeThread.title} yet. Ramble, type, or attach files below.
-                </p>
-              ) : (
-                <div className="max-h-48 space-y-2 overflow-y-auto pr-1">
-                  {activeThread.messages.map((m) => (
-                    <div
-                      key={m.id}
-                      className={`rounded border p-2.5 text-sm ${
-                        m.sender === 'USER'
-                          ? 'border-rudraksha/20 bg-vibhuti/60'
-                          : 'border-sage/25 bg-sage/5'
-                      }`}
-                    >
-                      <div className="mb-0.5 flex items-center justify-between font-telemetry text-[10px] text-rudraksha">
-                        <span className="font-bold">
-                          {m.sender === 'USER' ? 'YOU' : 'YANTRA COMMAND'}
-                        </span>
-                        <span>{m.createdAt}</span>
-                      </div>
-                      <p className="text-masi">{m.text}</p>
-                      {m.attachments && m.attachments.length > 0 && (
-                        <div className="mt-1.5 flex flex-wrap gap-1.5">
-                          {m.attachments.map((att) => (
-                            <span
-                              key={att.id}
-                              className="inline-flex items-center gap-1 rounded border border-sage/30 bg-shweta px-2 py-0.5 font-telemetry text-[10px] text-masi"
-                            >
-                              <Paperclip className="h-3 w-3 text-sage" />
-                              {att.name} ({att.sizeLabel})
-                            </span>
-                          ))}
-                        </div>
-                      )}
-                    </div>
-                  ))}
-                </div>
-              )}
-            </section>
+            {activeTab === 'DISCUSSIONS' && (
+              <DiscussionsTab
+                project={activeProject}
+                discussions={projectDiscussions}
+                activeThreadId={activeThreadId}
+                onSelectThread={setActiveThreadId}
+                onCreateThread={handleCreateThread}
+                onSendMessage={handleSendMessage}
+                onLogToRegister={handleLogToRegister}
+                onAppendToSummary={(line) =>
+                  updateProject(activeProject.id, (p) => ({
+                    ...p,
+                    summaryMd: `${p.summaryMd}\n${line}`,
+                  }))
+                }
+              />
+            )}
 
-            {/* Active Task Card with 3-Axis Task Profiler */}
-            <IntentCardPanel
-              project={activeProject}
-              thread={activeThread}
-              onChangeUrgency={(u: UrgencyMode) =>
-                updateActiveThread((t) => ({
-                  ...t,
-                  urgency: u,
-                  routeOverride: null,
-                  agentOverride: null,
-                  modelOverride: null,
-                }))
-              }
-              onOverrideRoute={(r: RouteOption | null) =>
-                updateActiveThread((t) => ({ ...t, routeOverride: r }))
-              }
-              onOverrideAgent={(a: AgentOption | null) =>
-                updateActiveThread((t) => ({ ...t, agentOverride: a }))
-              }
-              onOverrideModel={(m: ModelOption | null) =>
-                updateActiveThread((t) => ({ ...t, modelOverride: m }))
-              }
-              onResetProfile={() =>
-                updateActiveThread((t) => ({
-                  ...t,
-                  routeOverride: null,
-                  agentOverride: null,
-                  modelOverride: null,
-                }))
-              }
-              onToggleRetrofitBundle={(ticketId) =>
-                updateActiveThread((t) => ({ ...t, bundleRetrofitTicketId: ticketId }))
-              }
-              onToggleBacklogBundle={handleToggleBacklogBundle}
-              onOpenSdkDrawer={() => setSdkDrawerOpen(true)}
-              onDispatchJob={handleDispatchJob}
-            />
+            {activeTab === 'REGISTER' && (
+              <RegisterTab
+                project={activeProject}
+                onAddRegisterItem={handleAddRegisterItem}
+                onUpdateStatus={(itemId, status: RegisterItemStatus) =>
+                  updateProject(activeProject.id, (p) => ({
+                    ...p,
+                    register: p.register.map((r) =>
+                      r.id === itemId
+                        ? {
+                            ...r,
+                            status,
+                            closedByJobId:
+                              status === 'CLOSED'
+                                ? r.closedByJobId || r.lastHandledByJobId || 'MANUAL'
+                                : undefined,
+                          }
+                        : r
+                    ),
+                  }))
+                }
+                onPushToJobSheet={handlePushToJobSheet}
+              />
+            )}
 
-            {/* Bottom Activity Tabs */}
-            <div className="space-y-3 pt-1">
-              <div className="flex flex-wrap gap-1.5 border-b border-rudraksha/20 pb-2">
-                <button
-                  onClick={() => setActivityTab('BRAIN')}
-                  className={`rounded px-3 py-1.5 font-telemetry text-xs transition ${
-                    activityTab === 'BRAIN'
-                      ? 'bg-masi font-bold text-shweta'
-                      : 'border border-rudraksha/20 bg-shweta text-rudraksha hover:border-sage'
-                  }`}
-                >
-                  Project Brain
-                  {pendingPromoCount > 0 && (
-                    <span className="ml-1.5 rounded-full bg-gold px-1.5 py-0.5 text-[9px] text-masi">
-                      {pendingPromoCount}
-                    </span>
-                  )}
-                </button>
-                <button
-                  onClick={() => setActivityTab('BACKLOG')}
-                  className={`rounded px-3 py-1.5 font-telemetry text-xs transition ${
-                    activityTab === 'BACKLOG'
-                      ? 'bg-masi font-bold text-shweta'
-                      : 'border border-rudraksha/20 bg-shweta text-rudraksha hover:border-sage'
-                  }`}
-                >
-                  Bugs &amp; Features
-                  {openBacklogCount > 0 && (
-                    <span className="ml-1.5 rounded-full bg-agni px-1.5 py-0.5 text-[9px] text-shweta">
-                      {openBacklogCount}
-                    </span>
-                  )}
-                </button>
-                <button
-                  onClick={() => setActivityTab('ARTIFACTS')}
-                  className={`rounded px-3 py-1.5 font-telemetry text-xs transition ${
-                    activityTab === 'ARTIFACTS'
-                      ? 'bg-masi font-bold text-shweta'
-                      : 'border border-rudraksha/20 bg-shweta text-rudraksha hover:border-sage'
-                  }`}
-                >
-                  Artifacts ({state.artifacts.filter((a) => a.projectId === activeProject.id).length})
-                </button>
-                <button
-                  onClick={() => setActivityTab('QUEUE')}
-                  className={`rounded px-3 py-1.5 font-telemetry text-xs transition ${
-                    activityTab === 'QUEUE'
-                      ? 'bg-masi font-bold text-shweta'
-                      : 'border border-rudraksha/20 bg-shweta text-rudraksha hover:border-sage'
-                  }`}
-                >
-                  Queue &amp; Runs ({projectJobs.length})
-                </button>
-              </div>
+            {activeTab === 'JOB_SHEET' && (
+              <JobSheetTab
+                project={activeProject}
+                isOffline={isOffline}
+                onUpdateJobSheet={(updater: (s: JobSheetDraft) => JobSheetDraft) =>
+                  updateProject(activeProject.id, (p) => ({
+                    ...p,
+                    activeJobSheet: updater(p.activeJobSheet),
+                  }))
+                }
+                onOpenSdkDrawer={() => setSdkDrawerOpen(true)}
+                onAutoMatchSdks={handleAutoMatchSdks}
+                onDispatchJob={handleDispatchJob}
+              />
+            )}
 
-              {activityTab === 'BRAIN' && (
-                <MemoryVaultPanel
-                  project={activeProject}
-                  pendingPromotions={activeThread.pendingPromotions}
-                  onApprovePromotion={handleApprovePromotion}
-                  onDismissPromotion={handleDismissPromotion}
-                  onProposeDecision={handleProposeDecision}
-                />
-              )}
-
-              {activityTab === 'BACKLOG' && (
-                <BacklogPanel
-                  items={activeProject.backlog}
-                  onAddItem={handleAddBacklogItem}
-                  onToggleDone={handleToggleBacklogDone}
-                />
-              )}
-
-              {activityTab === 'ARTIFACTS' && (
-                <ArtifactsShelf
-                  artifacts={state.artifacts.filter((a) => a.projectId === activeProject.id)}
-                  onTogglePin={handleTogglePin}
-                />
-              )}
-
-              {activityTab === 'QUEUE' && (
-                <QueueAndLedgerPane jobs={projectJobs} projectName={activeProject.name} />
-              )}
-            </div>
+            {activeTab === 'RESULTS' && (
+              <ResultsTelemetryTab
+                project={activeProject}
+                jobs={projectJobs}
+                artifacts={state.artifacts.filter((a) => a.projectId === activeProject.id)}
+                onTogglePin={(artifactId) =>
+                  setState((prev) => ({
+                    ...prev,
+                    artifacts: prev.artifacts.map((a) =>
+                      a.id === artifactId ? { ...a, isPinned: !a.isPinned } : a
+                    ),
+                  }))
+                }
+                onMarkJobCompleted={handleMarkJobCompleted}
+              />
+            )}
           </main>
 
-          <RamblerBar onSendMessage={handleSendMessage} />
-
+          {/* Pullable Right-Side SDK Drawer */}
           <SdkPalette
             isOpen={sdkDrawerOpen}
             onClose={() => setSdkDrawerOpen(false)}
-            attachedTiles={activeThread.attachedTiles}
-            onToggleTile={handleToggleSdkTile}
-            onUpdateComment={handleUpdateSdkComment}
+            attachedTiles={activeProject.activeJobSheet.attachedTiles}
+            onToggleTile={(tileId) =>
+              updateProject(activeProject.id, (p) => {
+                const exists = p.activeJobSheet.attachedTiles.some((a) => a.tileId === tileId);
+                return {
+                  ...p,
+                  activeJobSheet: {
+                    ...p.activeJobSheet,
+                    attachedTiles: exists
+                      ? p.activeJobSheet.attachedTiles.filter((a) => a.tileId !== tileId)
+                      : [...p.activeJobSheet.attachedTiles, { tileId, commentOverride: '' }],
+                  },
+                };
+              })
+            }
+            onUpdateComment={(tileId, comment) =>
+              updateProject(activeProject.id, (p) => ({
+                ...p,
+                activeJobSheet: {
+                  ...p.activeJobSheet,
+                  attachedTiles: p.activeJobSheet.attachedTiles.map((a) =>
+                    a.tileId === tileId ? { ...a, commentOverride: comment } : a
+                  ),
+                },
+              }))
+            }
           />
         </>
       )}
@@ -692,7 +617,10 @@ export default function App() {
       {showRetrofit && (
         <RetrofitWizardModal
           onClose={() => setShowRetrofit(false)}
-          onCompleteRetrofit={handleCompleteRetrofit}
+          onCompleteRetrofit={(newProject) => {
+            setState((prev) => ({ ...prev, projects: [newProject, ...prev.projects] }));
+            selectProject(newProject.id);
+          }}
         />
       )}
 

@@ -1,28 +1,43 @@
 import React from 'react';
-import { JobRecord, MudraState, Project, ThreadState } from '../types/command';
-import { Wrench, ArrowRight, Layers, CheckCircle2, Clock, Bug, Shield, Cpu } from 'lucide-react';
+import { DiscussionThread, JobRecord, MudraState, Project } from '../types/command';
+import {
+  Wrench,
+  ArrowRight,
+  Layers,
+  CheckCircle2,
+  Clock,
+  Bug,
+  Shield,
+  Cpu,
+  Plane,
+  CloudOff,
+} from 'lucide-react';
 
 interface ProjectHubProps {
   projects: Project[];
-  threads: ThreadState[];
+  discussions: DiscussionThread[];
   jobs: JobRecord[];
   mudra: MudraState;
+  lastFlightCacheAt: string | null;
+  onCacheForFlight: () => void;
   onSelectProject: (projectId: string) => void;
   onOpenRetrofit: () => void;
 }
 
 const AGENTS = [
-  { name: 'Ultra Queue', role: '$0 API Pull', status: 'READY' },
-  { name: 'Kosh Flash-Lite', role: 'Triage & Ops', status: 'STANDBY' },
-  { name: 'Yantra PDF', role: 'Typst Engine', status: 'READY' },
-  { name: 'Setu Auditor', role: 'Retrofit & Sync', status: 'READY' },
+  { name: 'Ultra Queue', role: '$0 API Pull' },
+  { name: 'Kosh Flash-Lite', role: 'Triage & Ops' },
+  { name: 'Yantra PDF', role: 'Typst Engine' },
+  { name: 'Setu Auditor', role: 'Retrofit & Sync' },
 ];
 
 export const ProjectHub: React.FC<ProjectHubProps> = ({
   projects,
-  threads,
+  discussions,
   jobs,
   mudra,
+  lastFlightCacheAt,
+  onCacheForFlight,
   onSelectProject,
   onOpenRetrofit,
 }) => {
@@ -30,7 +45,8 @@ export const ProjectHub: React.FC<ProjectHubProps> = ({
     0,
     mudra.monthlyUltraCreditUsd - mudra.opsSpentUsd - mudra.runtimeSpentUsd
   );
-  const queuedJobs = jobs.filter((j) => j.status === 'QUEUED');
+  const activeJobs = jobs.filter((j) => j.status === 'QUEUED' || j.status === 'RUNNING');
+  const pendingSyncJobs = jobs.filter((j) => j.status === 'PENDING_SYNC');
 
   return (
     <main className="mx-auto max-w-6xl space-y-5 px-4 py-5">
@@ -46,13 +62,23 @@ export const ProjectHub: React.FC<ProjectHubProps> = ({
             </h1>
           </div>
 
-          <button
-            onClick={onOpenRetrofit}
-            className="inline-flex items-center gap-1.5 rounded bg-agni px-3.5 py-2 font-telemetry text-xs font-bold uppercase tracking-wider text-shweta shadow-sm transition hover:opacity-90"
-          >
-            <Wrench className="h-3.5 w-3.5" />
-            + Retrofit Existing Repo
-          </button>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              onClick={onCacheForFlight}
+              className="inline-flex items-center gap-1.5 rounded border border-sage bg-sage/10 px-3 py-2 font-telemetry text-xs font-bold uppercase tracking-wider text-sage transition hover:bg-sage hover:text-shweta"
+              title="Precache all projects, SUMMARY.md, Library, and Register into IndexedDB for offline flight work"
+            >
+              <Plane className="h-3.5 w-3.5" />
+              Cache for Flight
+            </button>
+            <button
+              onClick={onOpenRetrofit}
+              className="inline-flex items-center gap-1.5 rounded bg-agni px-3.5 py-2 font-telemetry text-xs font-bold uppercase tracking-wider text-shweta shadow-sm transition hover:opacity-90"
+            >
+              <Wrench className="h-3.5 w-3.5" />
+              + Retrofit Existing Repo
+            </button>
+          </div>
         </div>
 
         {/* 4 Global Metric Tiles */}
@@ -90,27 +116,34 @@ export const ProjectHub: React.FC<ProjectHubProps> = ({
               {(mudra.tokensSavedTotal / 1000).toFixed(0)}k
             </div>
             <div className="font-telemetry text-[10px] text-rudraksha">
-              {queuedJobs.length} active in global queue
+              {activeJobs.length} queued{pendingSyncJobs.length > 0 ? ` • ${pendingSyncJobs.length} offline` : ''}
             </div>
           </div>
         </div>
 
-        {/* Active Agents Roster */}
-        <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-rudraksha/15 pt-3">
-          <span className="inline-flex items-center gap-1 font-telemetry text-[10px] uppercase text-rudraksha">
-            <Cpu className="h-3.5 w-3.5 text-sage" />
-            Agents:
-          </span>
-          {AGENTS.map((a) => (
-            <span
-              key={a.name}
-              className="inline-flex items-center gap-1.5 rounded-full border border-rudraksha/20 bg-vibhuti/70 px-2.5 py-0.5 font-telemetry text-[10px] text-masi"
-            >
-              <span className="h-2 w-2 rounded-full bg-sage" />
-              <strong>{a.name}</strong>
-              <span className="text-rudraksha">({a.role})</span>
+        {/* Active Agents & Flight Cache Strip */}
+        <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-rudraksha/15 pt-3">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="inline-flex items-center gap-1 font-telemetry text-[10px] uppercase text-rudraksha">
+              <Cpu className="h-3.5 w-3.5 text-sage" />
+              Agents:
             </span>
-          ))}
+            {AGENTS.map((a) => (
+              <span
+                key={a.name}
+                className="inline-flex items-center gap-1.5 rounded-full border border-rudraksha/20 bg-vibhuti/70 px-2.5 py-0.5 font-telemetry text-[10px] text-masi"
+              >
+                <span className="h-2 w-2 rounded-full bg-sage" />
+                <strong>{a.name}</strong>
+                <span className="text-rudraksha">({a.role})</span>
+              </span>
+            ))}
+          </div>
+          {lastFlightCacheAt && (
+            <span className="font-telemetry text-[10px] text-sage">
+              Offline Cache Ready: {lastFlightCacheAt}
+            </span>
+          )}
         </div>
       </section>
 
@@ -127,9 +160,11 @@ export const ProjectHub: React.FC<ProjectHubProps> = ({
 
         <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2 lg:grid-cols-3">
           {projects.map((p) => {
-            const pThreads = threads.filter((t) => t.projectId === p.id);
-            const queuedRetrofit = p.retrofitBacklog.filter((b) => b.status === 'QUEUED').length;
-            const openBacklog = p.backlog.filter((b) => b.status === 'OPEN').length;
+            const pDisc = discussions.filter((d) => d.projectId === p.id);
+            const openRegister = p.register.filter((r) => r.status !== 'CLOSED').length;
+            const pJobs = jobs.filter((j) => j.projectId === p.id);
+            const pQueued = pJobs.filter((j) => j.status === 'QUEUED' || j.status === 'RUNNING').length;
+            const pPendingSync = pJobs.filter((j) => j.status === 'PENDING_SYNC').length;
 
             return (
               <button
@@ -142,15 +177,23 @@ export const ProjectHub: React.FC<ProjectHubProps> = ({
                     <h3 className="font-serif text-2xl font-semibold text-masi group-hover:text-agni">
                       {p.name}
                     </h3>
-                    <span
-                      className={`rounded border px-2 py-0.5 font-telemetry text-[10px] uppercase ${
-                        p.retrofitStatus === 'NATIVE'
-                          ? 'border-sage/40 bg-sage/10 text-sage'
-                          : 'border-gold/50 bg-gold/10 text-rudraksha'
-                      }`}
-                    >
-                      {p.retrofitStatus === 'NATIVE' ? 'NATIVE' : 'PHASE A'}
-                    </span>
+                    <div className="flex flex-wrap items-center justify-end gap-1">
+                      {pPendingSync > 0 ? (
+                        <span className="inline-flex items-center gap-1 rounded bg-agni px-2 py-0.5 font-telemetry text-[9px] font-bold uppercase text-shweta">
+                          <CloudOff className="h-3 w-3" />
+                          {pPendingSync} PENDING SYNC
+                        </span>
+                      ) : pQueued > 0 ? (
+                        <span className="inline-flex items-center gap-1 rounded bg-gold/25 px-2 py-0.5 font-telemetry text-[9px] font-bold uppercase text-masi border border-gold/50">
+                          <Clock className="h-3 w-3 text-agni" />
+                          {pQueued} IN QUEUE
+                        </span>
+                      ) : (
+                        <span className="rounded border border-sage/35 bg-sage/10 px-2 py-0.5 font-telemetry text-[9px] uppercase text-sage">
+                          IDLE
+                        </span>
+                      )}
+                    </div>
                   </div>
                   <p className="mt-1 text-sm text-masi/80">{p.tagline}</p>
                   <p className="mt-1.5 font-telemetry text-[11px] text-rudraksha">{p.githubRepo}</p>
@@ -160,23 +203,17 @@ export const ProjectHub: React.FC<ProjectHubProps> = ({
                   <div className="flex flex-wrap items-center gap-2.5">
                     <span className="inline-flex items-center gap-1">
                       <Layers className="h-3.5 w-3.5 text-rudraksha" />
-                      {pThreads.length} threads
+                      {pDisc.length} threads
                     </span>
-                    {openBacklog > 0 && (
-                      <span className="inline-flex items-center gap-1 text-agni">
+                    {openRegister > 0 ? (
+                      <span className="inline-flex items-center gap-1 text-agni font-bold">
                         <Bug className="h-3.5 w-3.5" />
-                        {openBacklog} backlog
-                      </span>
-                    )}
-                    {queuedRetrofit > 0 ? (
-                      <span className="inline-flex items-center gap-1 text-gold font-bold">
-                        <Clock className="h-3.5 w-3.5" />
-                        {queuedRetrofit} retrofit
+                        {openRegister} open
                       </span>
                     ) : (
                       <span className="inline-flex items-center gap-1 text-sage">
                         <CheckCircle2 className="h-3.5 w-3.5" />
-                        Clean
+                        Register clear
                       </span>
                     )}
                   </div>
@@ -191,38 +228,42 @@ export const ProjectHub: React.FC<ProjectHubProps> = ({
         </div>
       </section>
 
-      {/* Global Queue Strip */}
+      {/* Global Execution Queue */}
       <section className="rounded-lg border border-rudraksha/25 bg-shweta p-4 shadow-sm">
         <div className="mb-2 flex items-center justify-between">
           <p className="font-telemetry text-[10px] uppercase tracking-widest text-rudraksha">
             GLOBAL EXECUTION QUEUE (ALL PROJECTS)
           </p>
-          <span className="font-telemetry text-[10px] text-sage">
-            {jobs.length} TOTAL RUNS
-          </span>
+          <span className="font-telemetry text-[10px] text-sage">{jobs.length} TOTAL RUNS</span>
         </div>
         <div className="space-y-1.5">
-          {jobs.slice(0, 4).map((job) => (
+          {jobs.slice(0, 5).map((job) => (
             <div
               key={job.id}
               className="flex flex-wrap items-center justify-between gap-2 rounded border border-rudraksha/15 bg-vibhuti/50 px-3 py-2 text-xs"
             >
-              <div className="flex items-center gap-2 min-w-0">
+              <div className="flex min-w-0 flex-wrap items-center gap-2">
                 <span className="font-telemetry text-[10px] font-bold text-masi">{job.id}</span>
-                <span className="rounded bg-shweta px-1.5 py-0.5 font-telemetry text-[10px] uppercase text-rudraksha border border-rudraksha/20">
-                  {job.projectId} • {job.threadTitle}
+                <span className="rounded border border-rudraksha/20 bg-shweta px-1.5 py-0.5 font-telemetry text-[10px] uppercase text-rudraksha">
+                  {job.projectId}
                 </span>
-                <span className="truncate text-masi">{job.objective}</span>
+                <span className="truncate text-masi">{job.title}</span>
               </div>
               <div className="flex items-center gap-2 font-telemetry text-[10px]">
                 <span
                   className={`rounded px-2 py-0.5 font-bold ${
                     job.status === 'COMPLETED'
                       ? 'bg-sage/15 text-sage'
-                      : 'bg-gold/20 text-rudraksha'
+                      : job.status === 'PENDING_SYNC'
+                      ? 'bg-agni text-shweta'
+                      : 'bg-gold/25 text-masi'
                   }`}
                 >
-                  {job.queueNote ? `${job.status} (${job.queueNote})` : job.status}
+                  {job.status === 'PENDING_SYNC'
+                    ? 'PENDING SYNC (OFFLINE)'
+                    : job.queueNote
+                    ? `${job.status} (${job.queueNote})`
+                    : job.status}
                 </span>
                 <span className="text-rudraksha">${job.estimatedCostUsd.toFixed(2)}</span>
               </div>

@@ -4,7 +4,6 @@ import {
   Project,
   RouteOption,
   TaskComplexity,
-  ThreadState,
 } from '../types/command';
 import { GLOBAL_SDK_TILES } from '../data/seedData';
 
@@ -99,6 +98,18 @@ export const MODEL_META: Record<
   },
 };
 
+export function suggestSdkIdsFromText(text: string): string[] {
+  const lower = text.toLowerCase();
+  const matches: string[] = [];
+  if (/\b(pdf|docx|xlsx|pptx|monograph|brief|export)\b/.test(lower)) matches.push('yantra-pdf');
+  if (/\b(drive|sync|onedrive|folder|offline|cache)\b/.test(lower)) matches.push('anvaya-sync');
+  if (/\b(auth|login|oauth|key|vault|byok)\b/.test(lower)) matches.push('anvaya-auth');
+  if (/\b(voice|mic|audio|tts|gnani|sarvam|rambler)\b/.test(lower)) matches.push('kosh-voice');
+  if (/\b(retrofit|audit|pr|branch|github)\b/.test(lower)) matches.push('setu-bridge');
+  if (/\b(ui|screen|layout|fold|ipad|tab|theme)\b/.test(lower)) matches.push('yantra-ui');
+  return matches;
+}
+
 export interface TaskProfileResult {
   complexity: TaskComplexity;
   complexityLabel: string;
@@ -121,38 +132,44 @@ export interface TaskProfileResult {
   runPacketMd: string;
 }
 
-export function profileTask(project: Project, thread: ThreadState): TaskProfileResult {
-  const raw = thread.transcript.trim();
-  const lower = raw.toLowerCase();
-  const hasYantraPdf = thread.attachedTiles.some((t) => t.tileId === 'yantra-pdf');
-  const hasSetuOrAnvaya = thread.attachedTiles.some(
+export function profileJobSheet(project: Project): TaskProfileResult {
+  const sheet = project.activeJobSheet;
+  const assignedItems = project.register.filter((r) => sheet.assignedRegisterIds.includes(r.id));
+  const combinedText = [
+    sheet.title,
+    sheet.instructions,
+    ...assignedItems.map((i) => `${i.code} ${i.title}`),
+  ]
+    .join(' ')
+    .trim();
+  const lower = combinedText.toLowerCase();
+
+  const hasYantraPdf = sheet.attachedTiles.some((t) => t.tileId === 'yantra-pdf');
+  const hasSetuOrAnvaya = sheet.attachedTiles.some(
     (t) => t.tileId === 'setu-bridge' || t.tileId === 'anvaya-sync' || t.tileId === 'anvaya-auth'
   );
-  const bundledCount = thread.bundledBacklogIds.length + (thread.bundleRetrofitTicketId ? 1 : 0);
 
   const isDeterministicDoc =
-    thread.kind === 'DOCS' &&
     (hasYantraPdf || /\b(pdf|monograph|compile|lint|docx|xlsx|pptx)\b/.test(lower)) &&
-    !/\b(refactor|guard|adapter|bug|fix)\b/.test(lower);
+    !/\b(refactor|guard|adapter|bug|fix|voice|stall)\b/.test(lower);
 
   const isSmallFocused =
     !isDeterministicDoc &&
-    bundledCount === 0 &&
+    assignedItems.length <= 1 &&
+    !sheet.bundleRetrofitTicketId &&
     !hasSetuOrAnvaya &&
     (/\b(typo|rename|color|colour|summary|tweak|copy|label|format|draft)\b/.test(lower) ||
-      (raw.length > 0 && raw.length < 75));
+      (combinedText.length > 0 && combinedText.length < 85));
 
-  const isFrontierComplex = /\b(stubborn|deep architecture|security audit|executive brief|complex)\b/.test(
-    lower
-  );
+  const isFrontierComplex = /\b(stubborn|deep architecture|security audit|complex)\b/.test(lower);
 
   let complexity: TaskComplexity = 'T2';
   let complexityLabel = 'T2 • Standard Build';
   let recommendedRoute: RouteOption = 'ULTRA_QUEUE';
-  let recommendedAgent: AgentOption = thread.kind === 'DOCS' ? 'AGY_PRODUCTION' : 'AGY_CODING';
+  let recommendedAgent: AgentOption = 'AGY_CODING';
   let recommendedModel: ModelOption = 'AGY_ULTRA_SUB';
   let rationale =
-    'Multi-step build profiled for Antigravity Ultra Queue ($0 API) to protect API credits while keeping heavy work async.';
+    'Multi-step build profiled for Antigravity Ultra Queue ($0 API) so heavy coding stays inside your Ultra subscription.';
 
   if (isDeterministicDoc) {
     complexity = 'T0';
@@ -161,24 +178,24 @@ export function profileTask(project: Project, thread: ThreadState): TaskProfileR
     recommendedAgent = 'YANTRA_PDF_COMPILER';
     recommendedModel = 'NO_LLM';
     rationale =
-      'Deterministic Yantra PDF / House-Style compile via 7 GB RAM GitHub Actions — zero LLM layout tokens and zero OOM risk.';
+      'Deterministic Yantra PDF / House-Style compile via 7 GB RAM GitHub Actions — zero LLM tokens and zero OOM risk.';
   } else if (isSmallFocused) {
     complexity = 'T1';
     complexityLabel = 'T1 • Focused / Fast';
-    if (!project.zdrRequired && thread.urgency === 'ASYNC_ZERO_COST') {
+    if (!project.zdrRequired && sheet.urgency === 'ASYNC_ZERO_COST') {
       recommendedRoute = 'OPENROUTER_FALLBACK';
       recommendedAgent = 'DIRECT_KOSH_LLM';
       recommendedModel = 'OPENROUTER_FREE';
       rationale =
-        'Small non-B2B task routed to OpenRouter :free pool ($0) — avoids queuing Antigravity for a lightweight change.';
+        'Lightweight non-B2B task routed to OpenRouter :free pool ($0) — avoids queuing Antigravity for a small change.';
     } else {
       recommendedRoute = 'GOOGLE_DIRECT';
       recommendedAgent = 'DIRECT_KOSH_LLM';
       recommendedModel = 'GEMINI_FLASH_LITE';
       rationale =
-        'Gemini 3.5 Flash-Lite handles this focused task at ~$0.01 via direct Google credits — ~1/10th the cost of frontier models and faster than AGY.';
+        'Gemini 3.5 Flash-Lite handles this focused task at ~$0.01 via direct Google credits — ~1/10th frontier cost and instant.';
     }
-  } else if (isFrontierComplex && thread.urgency === 'INSTANT') {
+  } else if (isFrontierComplex && sheet.urgency === 'INSTANT') {
     complexity = 'T3';
     complexityLabel = 'T3 • Frontier';
     recommendedRoute = 'OPENROUTER_FALLBACK';
@@ -186,97 +203,99 @@ export function profileTask(project: Project, thread: ThreadState): TaskProfileR
     recommendedModel = 'CLAUDE_SONNET_OR';
     rationale =
       'High-complexity instant task escalated to Claude via OpenRouter fallback (gated by >$1.00 Mudra pre-flight check).';
-  } else if (thread.urgency === 'INSTANT') {
+  } else if (sheet.urgency === 'INSTANT') {
     complexity = 'T2';
     complexityLabel = 'T2 • Instant Build';
     recommendedRoute = 'OPENROUTER_FALLBACK';
     recommendedAgent = 'DIRECT_KOSH_LLM';
     recommendedModel = 'KIMI_K25_OR';
     rationale =
-      'Instant mode bypasses Drive queue: Kimi K2.5 via OpenRouter delivers strong coding-per-rupee at ~$0.35 instead of $1.45+ frontier rates.';
+      'Instant mode bypasses Drive queue: Kimi K2.5 via OpenRouter delivers strong coding-per-rupee at ~$0.35.';
   }
 
-  const activeRoute = thread.routeOverride ?? recommendedRoute;
-  const activeAgent = thread.agentOverride ?? recommendedAgent;
-  let activeModel = thread.modelOverride ?? recommendedModel;
+  const activeRoute = sheet.routeOverride ?? recommendedRoute;
+  const activeAgent = sheet.agentOverride ?? recommendedAgent;
+  let activeModel = sheet.modelOverride ?? recommendedModel;
 
-  // Guardrail: never allow :free on ZDR-required B2B projects
   if (project.zdrRequired && activeModel === 'OPENROUTER_FREE') {
     activeModel = 'GEMINI_FLASH_LITE';
   }
 
   const isOverridden =
-    thread.routeOverride !== null ||
-    thread.agentOverride !== null ||
-    thread.modelOverride !== null;
+    sheet.routeOverride !== null ||
+    sheet.agentOverride !== null ||
+    sheet.modelOverride !== null;
 
   const modelMeta = MODEL_META[activeModel];
   const estimatedCostUsd = modelMeta.estCostUsd;
   const savingsVsFrontierUsd = Math.max(0, Number((1.45 - estimatedCostUsd).toFixed(2)));
   const zdrEnforced = project.zdrRequired && activeRoute === 'OPENROUTER_FALLBACK';
 
-  const objective =
-    raw.length > 0
-      ? raw.length > 150
-        ? raw.slice(0, 147) + '...'
-        : raw
-      : 'Type or speak a requirement in the Rambler bar below...';
-
   const bundledTicket = project.retrofitBacklog.find(
-    (t) => t.id === thread.bundleRetrofitTicketId && t.status === 'QUEUED'
-  );
-  const bundledBacklog = project.backlog.filter((b) =>
-    thread.bundledBacklogIds.includes(b.id)
+    (t) => t.id === sheet.bundleRetrofitTicketId && t.status === 'QUEUED'
   );
 
-  const sdkLines = thread.attachedTiles.map((att) => {
+  const sdkLines = sheet.attachedTiles.map((att) => {
     const def = GLOBAL_SDK_TILES.find((t) => t.id === att.tileId);
-    const note = att.commentOverride.trim() ? ` | Override: "${att.commentOverride.trim()}"` : '';
+    const note = att.commentOverride.trim()
+      ? ` | Constraint: "${att.commentOverride.trim()}"`
+      : ' | Placement: Agent auto-wires per contract';
     return `- **[${def?.module ?? 'SDK'}: ${def?.name ?? att.tileId}]** — ${def?.pinnedContract ?? ''}${note}`;
   });
 
-  const backlogLines = bundledBacklog.map((b) => `- **[${b.kind}]** ${b.title}`);
+  const registerLines = assignedItems.map(
+    (r) =>
+      `- **[${r.code} • ${r.kind}]** ${r.title} (Status: ${r.status}${
+        r.lastHandledByJobId ? `, Last Handled: ${r.lastHandledByJobId}` : ''
+      })`
+  );
+
+  const branchSlug = (sheet.title || 'task')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-|-$/g, '')
+    .slice(0, 28);
 
   const runPacketMd = [
-    `# YANTRA COMMAND RUN PACKET (v1.4)`,
+    `# YANTRA COMMAND RUN PACKET (v1.5)`,
     ``,
     `- **Project:** ${project.name} (\`${project.githubRepo}\`)`,
-    `- **Thread:** \`${thread.title}\` (${thread.kind})`,
+    `- **Job Title:** ${sheet.title || 'Untitled Task'}`,
     `- **Repo Sync Mode:** ${project.repoLockMode}`,
-    `- **Task Profile:** ${complexityLabel} (${thread.urgency})`,
+    `- **Task Profile:** ${complexityLabel} (${sheet.urgency})`,
     `- **Route:** ${ROUTE_META[activeRoute].label}`,
     `- **Agent / Harness:** ${AGENT_META[activeAgent].label}`,
     `- **Model:** ${modelMeta.label}`,
-    `- **Privacy / ZDR Policy:** ${zdrEnforced ? 'OpenRouter ZDR Enforced (provider.zdr: true)' : project.zdrRequired ? 'B2B Airlocked (Zero :free retention)' : 'Personal Sutra (:free eligible)'}`,
+    `- **Privacy / ZDR Policy:** ${zdrEnforced ? 'OpenRouter ZDR Enforced (provider.zdr: true)' : project.zdrRequired ? 'B2B Airlocked' : 'Personal Sutra (:free eligible)'}`,
     `- **Estimated Mudra Cost:** $${estimatedCostUsd.toFixed(2)} (Saves ~$${savingsVsFrontierUsd.toFixed(2)} vs. Frontier)`,
     bundledTicket
       ? `- **Bundled Phase B Retrofit:** \`${bundledTicket.seam}\` (${bundledTicket.legacyFile})`
       : `- **Bundled Phase B Retrofit:** None`,
     ``,
-    `## 1. Objective`,
-    raw || '_No transcript provided yet._',
+    `## 1. Assigned Register Items (${registerLines.length})`,
+    registerLines.length > 0 ? registerLines.join('\n') : '_No Register items linked._',
     ``,
-    `## 2. Bundled Known Bugs & Features (${backlogLines.length})`,
-    backlogLines.length > 0 ? backlogLines.join('\n') : '_None bundled._',
+    `## 2. Task Instructions`,
+    sheet.instructions.trim() || '_No instructions entered yet._',
     ``,
-    `## 3. Included Yantra OS SDK Contracts (${sdkLines.length})`,
+    `## 3. Acceptance Criteria`,
+    sheet.acceptanceCriteria.trim() || '_Standard typecheck + 0-drift pass._',
+    ``,
+    `## 4. Included Yantra OS SDK Contracts (${sdkLines.length})`,
     sdkLines.length > 0 ? sdkLines.join('\n') : '_No SDK tiles included._',
     ``,
-    `## 4. Project Brain (<4k Living Memory)`,
-    `### VISION`,
-    project.memory.VISION,
+    `## 5. Project SUMMARY.md`,
+    project.summaryMd,
     ``,
+    `## 6. Project Brain (<4k Living Memory)`,
     `### DECISIONS`,
     project.memory.DECISIONS,
-    ``,
-    `### BRAND_RULES`,
-    project.memory.BRAND_RULES,
     ``,
     `### AGENTS_MD`,
     project.memory.AGENTS_MD,
     ``,
     `---`,
-    `_Generated by Yantra Command v1.4 • Branch: agent/${project.slug}-${thread.title.replace('#', '')}_`,
+    `_Generated by Yantra Command v1.5 • Branch: agent/${project.slug}-${branchSlug}_`,
   ].join('\n');
 
   return {
@@ -295,8 +314,8 @@ export function profileTask(project: Project, thread: ThreadState): TaskProfileR
     savingsVsFrontierUsd,
     requiresCostGate: estimatedCostUsd > 1.0,
     zdrEnforced,
-    objective,
-    targetScope: `${project.githubRepo} -> agent/${project.slug}-${thread.title.replace('#', '')}`,
+    objective: sheet.title.trim() || sheet.instructions.trim().slice(0, 120) || 'Untitled Task',
+    targetScope: `${project.githubRepo} -> agent/${project.slug}-${branchSlug}`,
     bundledRetrofitLabel: bundledTicket
       ? `${bundledTicket.seam} (${bundledTicket.legacyFile})`
       : null,

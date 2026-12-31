@@ -1,6 +1,6 @@
 import { CommandWorkspaceState, SdkTile } from '../types/command';
 
-export const APP_VERSION = 'v1.4.1';
+export const APP_VERSION = 'v1.5.0';
 
 export const GLOBAL_SDK_TILES: SdkTile[] = [
   {
@@ -10,7 +10,7 @@ export const GLOBAL_SDK_TILES: SdkTile[] = [
     module: 'Anvaya',
     shortLabel: 'Anvaya Auth',
     pinnedContract: 'anvaya.auth + anvaya.vault — Google/Microsoft OAuth, session scoping, client/KMS encrypted BYOK vault.',
-    defaultPlaceholder: 'e.g., Solo Owner in Stage 1; prep allowlist for Stage 2.',
+    defaultPlaceholder: 'Optional constraint (leave blank for agent auto-placement)...',
   },
   {
     id: 'anvaya-sync',
@@ -19,7 +19,7 @@ export const GLOBAL_SDK_TILES: SdkTile[] = [
     module: 'Anvaya',
     shortLabel: 'Anvaya Sync',
     pinnedContract: 'anvaya.storage — drive.file scoped folder binding, staleness checks, versioned artifact sync.',
-    defaultPlaceholder: 'e.g., Bind to /Artifacts/anchor/; keep Sanchaya staleness check.',
+    defaultPlaceholder: 'e.g., Bind to /Artifacts/anchor/; keep staleness check.',
   },
   {
     id: 'kosh-router',
@@ -28,7 +28,7 @@ export const GLOBAL_SDK_TILES: SdkTile[] = [
     module: 'Kosh',
     shortLabel: 'Kosh Router',
     pinnedContract: 'kosh.router — Direct Google credits first, OpenRouter default fallback (:free / Kimi / Claude + ZDR) + cache.',
-    defaultPlaceholder: 'e.g., Default Flash-Lite triage; OpenRouter ZDR for B2B.',
+    defaultPlaceholder: 'e.g., Enforce OpenRouter ZDR on all B2B calls.',
   },
   {
     id: 'kosh-voice',
@@ -37,7 +37,7 @@ export const GLOBAL_SDK_TILES: SdkTile[] = [
     module: 'Kosh',
     shortLabel: 'Kosh Voice',
     pinnedContract: 'kosh.audio — Rambler STT, Gnani Timbre v3.0 (2,048-char, 1 RPS), Sarvam Indic & Gemini Live.',
-    defaultPlaceholder: 'e.g., Gnani for Akriti scripts; Gemini Live for Anchor.',
+    defaultPlaceholder: 'e.g., Gnani only for Akriti narration; Web Speech for Rambler.',
   },
   {
     id: 'mudra-finops',
@@ -86,7 +86,23 @@ export const GLOBAL_SDK_TILES: SdkTile[] = [
   },
 ];
 
+function emptyJobSheet(title = 'New Task Assignment') {
+  return {
+    title,
+    instructions: '',
+    acceptanceCriteria: '',
+    assignedRegisterIds: [] as string[],
+    attachedTiles: [] as { tileId: string; commentOverride: string }[],
+    urgency: 'ASYNC_ZERO_COST' as const,
+    routeOverride: null,
+    agentOverride: null,
+    modelOverride: null,
+    bundleRetrofitTicketId: null,
+  };
+}
+
 export const INITIAL_WORKSPACE_STATE: CommandWorkspaceState = {
+  lastFlightCacheAt: 'Today, 09:30 AM',
   mudra: {
     monthlyUltraCreditUsd: 40.0,
     opsCapUsd: 5.0,
@@ -108,6 +124,26 @@ export const INITIAL_WORKSPACE_STATE: CommandWorkspaceState = {
       zdrRequired: true,
       monthlyBudgetCapUsd: 5.0,
       spentUsd: 0.64,
+      summaryMd:
+        '# Anchor — Living Project Summary\n\n- **Core Mission:** Sovereign HPC & AI advisory studio generating auditable 6-year CapEx models, executive briefs, and DLC datacenter proposals.\n- **Locked Architecture:** Decoupled calculation math, OpenRouter ZDR enforced for all B2B calls, Safe Sequential repo lock.\n- **Current Focus:** Stabilising Pixel Fold voice capture (`BUG-01`) and adding dual INR/EUR leadership export tables (`FEAT-02`).',
+      library: [
+        {
+          id: 'lib-anchor-1',
+          name: 'Anchor_Sovereign_AI_PRD_v2.1.pdf',
+          kind: 'PRD',
+          sizeLabel: '1.4 MB',
+          uploadedAt: '2026-12-28',
+          excerpt: 'Defines 6-year IT CapEx lifespan, 10-year facility depreciation, and INR/EUR slide airlock.',
+        },
+        {
+          id: 'lib-anchor-2',
+          name: 'DLC_265kW_Reference_Architecture.md',
+          kind: 'BLUEPRINT',
+          sizeLabel: '84 KB',
+          uploadedAt: '2026-12-29',
+          excerpt: 'Canonical 265kW DLC rack spec + Bull BXI / InfiniBand fabric rules.',
+        },
+      ],
       memory: {
         VISION: 'Anchor delivers turnkey sovereign AI & DLC datacenter advisory decks, sizing calculators, and executive briefs with zero styling drift.',
         DECISIONS: '- Use 6-year IT CapEx lifespan, no Year-3 silicon refresh.\n- Default to Ultra Queue ($0 API) for multi-file refactors.\n- Enforce OpenRouter ZDR (provider.zdr: true) on all B2B API fallbacks.',
@@ -115,6 +151,16 @@ export const INITIAL_WORKSPACE_STATE: CommandWorkspaceState = {
         BRAND_RULES: 'Corporate B2B airlock: Tosh A Black headers + Roboto body for decks; Sutra Dhyan for internal monographs.',
         CHANGELOG: '- 2026-12-31: Completed Phase A Setu Retrofit Audit (2 Anvaya seams queued).\n- 2026-12-29: Merged PR #41 voice-stall guard.',
       },
+      pendingPromotions: [
+        {
+          id: 'promo-1',
+          targetBlock: 'DECISIONS',
+          summary: 'Lock 12s silent-stall guard across all voice capture modules',
+          proposedAddition: '- Enforce 12-second silent-stall auto-recovery guard in Rambler & Anchor voice hooks.',
+          status: 'PENDING',
+          createdAt: '2026-12-31T10:15:00Z',
+        },
+      ],
       retrofitBacklog: [
         {
           id: 'rt-anchor-1',
@@ -133,22 +179,65 @@ export const INITIAL_WORKSPACE_STATE: CommandWorkspaceState = {
           status: 'QUEUED',
         },
       ],
-      backlog: [
+      register: [
         {
-          id: 'bg-anchor-1',
-          kind: 'BUG',
-          title: 'Voice capture stalls silently after 12s of background noise on Pixel Fold',
-          status: 'OPEN',
-          createdAt: '2026-12-31',
+          id: 'reg-a-1',
+          code: 'REQ-01',
+          kind: 'REQ',
+          title: 'Sovereign 6-year CapEx calculator with zero hardcoded assumptions',
+          status: 'CLOSED',
+          lastHandledByJobId: 'JOB-039',
+          closedByJobId: 'JOB-039',
+          createdAt: '2026-12-26',
         },
         {
-          id: 'bg-anchor-2',
-          kind: 'FEATURE',
+          id: 'reg-a-2',
+          code: 'FEAT-02',
+          kind: 'FEAT',
           title: 'Auto-export INR lakhs/crores summary table alongside EUR leadership slide',
+          linkedParentCode: 'REQ-01',
           status: 'OPEN',
           createdAt: '2026-12-30',
         },
+        {
+          id: 'reg-a-3',
+          code: 'BUG-01',
+          kind: 'BUG',
+          title: 'Voice capture stalls silently after 12s of background noise on Pixel Fold',
+          linkedParentCode: 'FEAT-02',
+          status: 'IN_PROGRESS',
+          lastHandledByJobId: 'JOB-042',
+          createdAt: '2026-12-31',
+        },
+        {
+          id: 'reg-a-4',
+          code: 'BUG-00',
+          kind: 'BUG',
+          title: 'Stale PWA service worker cache serving older shell after deploy',
+          linkedParentCode: 'REQ-01',
+          status: 'CLOSED',
+          lastHandledByJobId: 'JOB-041',
+          closedByJobId: 'JOB-041',
+          createdAt: '2026-12-29',
+        },
       ],
+      activeJobSheet: {
+        title: 'Fix 12s silent voice-stall & export Sutra Dhyan PDF/DOCX summary',
+        instructions:
+          'Add a 12-second silent-stall watchdog to the voice capture loop so it auto-recovers without dropping transcript text, and export a clean PDF + DOCX summary using Sutra Dhyan v1.0.',
+        acceptanceCriteria:
+          '- Voice loop recovers cleanly after 12s silence on Pixel 10 Fold\n- Exported PDF + DOCX pass 0-drift linter\n- PR opened on agent/anchor-voice-stall',
+        assignedRegisterIds: ['reg-a-3'],
+        attachedTiles: [
+          { tileId: 'anvaya-sync', commentOverride: 'Bind to /Artifacts/anchor/; keep staleness check.' },
+          { tileId: 'yantra-pdf', commentOverride: 'Profile: sutra_dhyan_v1.0; export PDF + DOCX.' },
+        ],
+        urgency: 'ASYNC_ZERO_COST',
+        routeOverride: null,
+        agentOverride: null,
+        modelOverride: null,
+        bundleRetrofitTicketId: 'rt-anchor-1',
+      },
     },
     {
       id: 'sanchaya',
@@ -162,6 +251,18 @@ export const INITIAL_WORKSPACE_STATE: CommandWorkspaceState = {
       zdrRequired: false,
       monthlyBudgetCapUsd: 5.0,
       spentUsd: 0.28,
+      summaryMd:
+        '# Sanchaya — Living Project Summary\n\n- **Core Mission:** Calm reading, research, and creation cockpit for Pixel 10 Fold and iPad.\n- **Current Focus:** iPadOS share-sheet X thread clipping (`FEAT-01`) and preserving embedded table fidelity.',
+      library: [
+        {
+          id: 'lib-sanchaya-1',
+          name: 'Sanchaya_Reading_HUD_Spec_v1.0.md',
+          kind: 'SPEC',
+          sizeLabel: '42 KB',
+          uploadedAt: '2026-12-30',
+          excerpt: 'Full-screen reading controls, page curl vs scroll mode, and Drive key-vault sync.',
+        },
+      ],
       memory: {
         VISION: 'Unified reading and research cockpit for Pixel 10 Fold & iPad across PDF, ePub, DOCX, web/X clips, and Indic TTS.',
         DECISIONS: '- Target Pixel Fold & iPad PWA/APK rather than separate e-ink hardware.\n- Use Sanchaya staleness-check pattern as reference for anvaya.storage.',
@@ -169,6 +270,7 @@ export const INITIAL_WORKSPACE_STATE: CommandWorkspaceState = {
         BRAND_RULES: 'Sutra Dhyan two-voice (EB Garamond + Space Mono), Shweta Robe #FAF8F3.',
         CHANGELOG: '- 2026-12-31: v1.0.24 build verified on Pixel 10 Fold.',
       },
+      pendingPromotions: [],
       retrofitBacklog: [
         {
           id: 'rt-sanchaya-1',
@@ -179,15 +281,28 @@ export const INITIAL_WORKSPACE_STATE: CommandWorkspaceState = {
           status: 'QUEUED',
         },
       ],
-      backlog: [
+      register: [
         {
-          id: 'bg-sanchaya-1',
-          kind: 'FEATURE',
+          id: 'reg-s-1',
+          code: 'FEAT-01',
+          kind: 'FEAT',
           title: 'iPadOS share-sheet X thread clipper with embedded media & table fidelity',
           status: 'OPEN',
           createdAt: '2026-12-31',
         },
       ],
+      activeJobSheet: {
+        title: 'Fix share-sheet label typo & summarize clipping options',
+        instructions: 'Fix small typo in the share-sheet label and summarize the clipping options for iPadOS.',
+        acceptanceCriteria: '- Label reads cleanly on iPadOS share sheet',
+        assignedRegisterIds: ['reg-s-1'],
+        attachedTiles: [{ tileId: 'yantra-ui', commentOverride: '' }],
+        urgency: 'ASYNC_ZERO_COST',
+        routeOverride: null,
+        agentOverride: null,
+        modelOverride: null,
+        bundleRetrofitTicketId: null,
+      },
     },
     {
       id: 'mandala',
@@ -201,6 +316,8 @@ export const INITIAL_WORKSPACE_STATE: CommandWorkspaceState = {
       zdrRequired: false,
       monthlyBudgetCapUsd: 5.0,
       spentUsd: 0.08,
+      summaryMd: '# Mandala — Living Project Summary\n\nSpatial canvas for linking research notes, Sanchaya highlights, and architectural diagrams.',
+      library: [],
       memory: {
         VISION: 'Spatial canvas for linking research notes, Sanchaya highlights, and architectural diagrams.',
         DECISIONS: '- Native Yantra OS memory integration from Day 1.',
@@ -208,8 +325,10 @@ export const INITIAL_WORKSPACE_STATE: CommandWorkspaceState = {
         BRAND_RULES: 'Sutra Dhyan Five Mineral Pigments.',
         CHANGELOG: '- 2026-12-28: Initialized native Yantra Command project card.',
       },
+      pendingPromotions: [],
       retrofitBacklog: [],
-      backlog: [],
+      register: [],
+      activeJobSheet: emptyJobSheet('Mandala Canvas Task'),
     },
     {
       id: 'saar',
@@ -223,6 +342,8 @@ export const INITIAL_WORKSPACE_STATE: CommandWorkspaceState = {
       zdrRequired: false,
       monthlyBudgetCapUsd: 5.0,
       spentUsd: 0.04,
+      summaryMd: '# Saar — Living Project Summary\n\nDistills long-form documents, voice rambles, and threads into crisp canonical briefs.',
+      library: [],
       memory: {
         VISION: 'Distills long-form documents, voice rambles, and threads into crisp canonical briefs.',
         DECISIONS: '- Saar replaces Aatma in Ekam = Kshana + Saar architecture.',
@@ -230,8 +351,10 @@ export const INITIAL_WORKSPACE_STATE: CommandWorkspaceState = {
         BRAND_RULES: 'Sutra Dhyan calm editorial aesthetic.',
         CHANGELOG: '- 2026-12-26: Locked Ekam terminology in Project Memory.',
       },
+      pendingPromotions: [],
       retrofitBacklog: [],
-      backlog: [],
+      register: [],
+      activeJobSheet: emptyJobSheet('Saar Distillation Task'),
     },
     {
       id: 'akriti',
@@ -245,6 +368,8 @@ export const INITIAL_WORKSPACE_STATE: CommandWorkspaceState = {
       zdrRequired: false,
       monthlyBudgetCapUsd: 5.0,
       spentUsd: 0.04,
+      summaryMd: '# Ākṛti — Living Project Summary\n\nDesign studio for standalone AI personas and 75-200p print-ready monographs compiled via Yantra PDF.',
+      library: [],
       memory: {
         VISION: 'Design studio for standalone AI personas and 75-200p print-ready monographs compiled via Yantra PDF.',
         DECISIONS: '- Offload 75+ page Typst monograph builds to 7 GB RAM GitHub Actions worker ($0).',
@@ -252,8 +377,10 @@ export const INITIAL_WORKSPACE_STATE: CommandWorkspaceState = {
         BRAND_RULES: 'EB Garamond + Space Mono, pure #FFFFFF print canvas, Cover + Blank Page 2.',
         CHANGELOG: '- 2026-12-30: Attached Yantra PDF Typst pipeline.',
       },
+      pendingPromotions: [],
       retrofitBacklog: [],
-      backlog: [],
+      register: [],
+      activeJobSheet: emptyJobSheet('Ākṛti Monograph Build'),
     },
     {
       id: 'medhava',
@@ -267,6 +394,8 @@ export const INITIAL_WORKSPACE_STATE: CommandWorkspaceState = {
       zdrRequired: true,
       monthlyBudgetCapUsd: 5.0,
       spentUsd: 0.04,
+      summaryMd: '# Medhava — Living Project Summary\n\nEnterprise sovereign AI platform architected for Mumbai (asia-south1) spin-off with strict B2B ZDR airlock.',
+      library: [],
       memory: {
         VISION: 'Enterprise sovereign AI platform architected for Mumbai (asia-south1) spin-off with Kosh multi-provider routing.',
         DECISIONS: '- Strict brand airlock from personal B2C Sutra projects.\n- Enforce ZDR on all OpenRouter calls.',
@@ -274,6 +403,7 @@ export const INITIAL_WORKSPACE_STATE: CommandWorkspaceState = {
         BRAND_RULES: 'Medhava B2B airlocked identity (medhava_b2b_v1.0).',
         CHANGELOG: '- 2026-12-29: Completed Phase A read-only audit.',
       },
+      pendingPromotions: [],
       retrofitBacklog: [
         {
           id: 'rt-medhava-1',
@@ -284,7 +414,8 @@ export const INITIAL_WORKSPACE_STATE: CommandWorkspaceState = {
           status: 'QUEUED',
         },
       ],
-      backlog: [],
+      register: [],
+      activeJobSheet: emptyJobSheet('Medhava Foundry Task'),
     },
     {
       id: 'sutra-intranet',
@@ -298,6 +429,8 @@ export const INITIAL_WORKSPACE_STATE: CommandWorkspaceState = {
       zdrRequired: false,
       monthlyBudgetCapUsd: 5.0,
       spentUsd: 0.0,
+      summaryMd: '# Sutra Intranet — Living Project Summary\n\nPrivate Google Sites shell + live embedded Drive folders and Sutra_Master_Index Sheet.',
+      library: [],
       memory: {
         VISION: 'Zero-maintenance private Sutra intranet combining a static Google Sites shell with live embedded Drive folders and Sutra_Master_Index Sheet.',
         DECISIONS: '- Wave 1 flagship deliverable for Yantra Command.\n- Every verified artifact auto-mirrors to Drive.',
@@ -305,133 +438,89 @@ export const INITIAL_WORKSPACE_STATE: CommandWorkspaceState = {
         BRAND_RULES: 'Sutra Dhyan Five Mineral Pigments.',
         CHANGELOG: '- 2026-12-31: Intranet CMS blueprint locked in v1.1.',
       },
+      pendingPromotions: [],
       retrofitBacklog: [],
-      backlog: [],
+      register: [],
+      activeJobSheet: emptyJobSheet('Sutra Intranet Update'),
     },
   ],
-  threads: [
+  discussions: [
     {
-      id: 'th-anchor-1',
+      id: 'disc-anchor-req',
       projectId: 'anchor',
-      title: '#voice-stall',
-      kind: 'CODE',
+      title: '#capex-model-rules',
+      lane: 'REQ',
       status: 'ACTIVE',
-      transcript: 'Add a 12-second silent-stall guard to the voice capture loop and export a clean PDF + DOCX summary using Sutra Dhyan v1.0.',
       messages: [
         {
-          id: 'msg-1',
+          id: 'm-a-1',
           sender: 'USER',
-          text: 'Add a 12-second silent-stall guard to the voice capture loop and export a clean PDF + DOCX summary using Sutra Dhyan v1.0.',
-          createdAt: '10:12 AM',
+          text: 'Lock the 6-year IT CapEx lifespan with no Year-3 refresh and 10-year facility depreciation across all Anchor models.',
+          createdAt: 'Yesterday',
         },
         {
-          id: 'msg-2',
+          id: 'm-a-2',
           sender: 'COMMAND',
-          text: 'Profiled as T2 Standard Build -> Antigravity Coding Agent ($0 API) on branch agent/anchor-voice-stall.',
-          createdAt: '10:12 AM',
-        },
-      ],
-      attachedTiles: [
-        { tileId: 'anvaya-sync', commentOverride: 'Bind to /Artifacts/anchor/; keep Sanchaya staleness check.' },
-        { tileId: 'yantra-pdf', commentOverride: 'Profile: sutra_dhyan_v1.0; export PDF + DOCX.' },
-      ],
-      urgency: 'ASYNC_ZERO_COST',
-      routeOverride: null,
-      agentOverride: null,
-      modelOverride: null,
-      bundleRetrofitTicketId: 'rt-anchor-1',
-      bundledBacklogIds: ['bg-anchor-1'],
-      pendingPromotions: [
-        {
-          id: 'promo-1',
-          targetBlock: 'DECISIONS',
-          summary: 'Lock 12s silent-stall guard across all voice capture modules',
-          proposedAddition: '- Enforce 12-second silent-stall auto-recovery guard in Rambler & Anchor voice hooks.',
-          status: 'PENDING',
-          createdAt: '2026-12-31T10:15:00Z',
-        },
-      ],
-      updatedAt: '2026-12-31T10:20:00Z',
-    },
-    {
-      id: 'th-anchor-2',
-      projectId: 'anchor',
-      title: '#retrofit-anvaya',
-      kind: 'CODE',
-      status: 'ACTIVE',
-      transcript: 'Review Phase A Setu audit tickets and prepare the Strangler-Fig adapter for anvaya.storage.',
-      messages: [
-        {
-          id: 'msg-3',
-          sender: 'USER',
-          text: 'Review Phase A Setu audit tickets and prepare the Strangler-Fig adapter for anvaya.storage.',
-          createdAt: '09:40 AM',
-        },
-      ],
-      attachedTiles: [
-        { tileId: 'setu-bridge', commentOverride: 'Non-breaking thin adapter on agent/* branch.' },
-      ],
-      urgency: 'ASYNC_ZERO_COST',
-      routeOverride: null,
-      agentOverride: null,
-      modelOverride: null,
-      bundleRetrofitTicketId: 'rt-anchor-1',
-      bundledBacklogIds: [],
-      pendingPromotions: [],
-      updatedAt: '2026-12-31T09:40:00Z',
-    },
-    {
-      id: 'th-anchor-3',
-      projectId: 'anchor',
-      title: '#proposal-pdf',
-      kind: 'DOCS',
-      status: 'ACTIVE',
-      transcript: 'Compile the Q1 sovereign AI brief into print-ready PDF with zero font drift.',
-      messages: [
-        {
-          id: 'msg-4',
-          sender: 'USER',
-          text: 'Compile the Q1 sovereign AI brief into print-ready PDF with zero font drift.',
+          text: 'Captured in REQ lane. Ready to log into Register or append to SUMMARY.md.',
           createdAt: 'Yesterday',
         },
       ],
-      attachedTiles: [
-        { tileId: 'yantra-pdf', commentOverride: 'Profile: anchor_brief_v1.0; verify Cover + Blank Page 2.' },
-      ],
-      urgency: 'ASYNC_ZERO_COST',
-      routeOverride: null,
-      agentOverride: null,
-      modelOverride: null,
-      bundleRetrofitTicketId: null,
-      bundledBacklogIds: [],
-      pendingPromotions: [],
-      updatedAt: '2026-12-30T18:10:00Z',
+      updatedAt: '2026-12-30T15:00:00Z',
     },
     {
-      id: 'th-sanchaya-1',
-      projectId: 'sanchaya',
-      title: '#x-thread-clipper',
-      kind: 'CODE',
+      id: 'disc-anchor-feat',
+      projectId: 'anchor',
+      title: '#inr-eur-export',
+      lane: 'FEAT',
+      linkedParentCode: 'REQ-01',
       status: 'ACTIVE',
-      transcript: 'Fix small typo in the share-sheet label and summarize the clipping options.',
       messages: [
         {
-          id: 'msg-5',
+          id: 'm-a-3',
           sender: 'USER',
-          text: 'Fix small typo in the share-sheet label and summarize the clipping options.',
+          text: 'We need an automatic INR lakhs/crores customer summary table exported alongside the EUR internal leadership slide.',
+          createdAt: '09:40 AM',
+        },
+      ],
+      updatedAt: '2026-12-31T09:40:00Z',
+    },
+    {
+      id: 'disc-anchor-bug',
+      projectId: 'anchor',
+      title: '#voice-stall',
+      lane: 'BUG',
+      linkedParentCode: 'FEAT-02',
+      status: 'ACTIVE',
+      messages: [
+        {
+          id: 'm-a-4',
+          sender: 'USER',
+          text: 'Voice capture stalls silently after 12 seconds of background noise on Pixel Fold. Needs an auto-recovery watchdog.',
+          createdAt: '10:12 AM',
+        },
+        {
+          id: 'm-a-5',
+          sender: 'COMMAND',
+          text: 'Logged as BUG-01 (linked to FEAT-02) and pushed into Active Job Sheet.',
+          createdAt: '10:12 AM',
+        },
+      ],
+      updatedAt: '2026-12-31T10:12:00Z',
+    },
+    {
+      id: 'disc-sanchaya-feat',
+      projectId: 'sanchaya',
+      title: '#x-thread-clipper',
+      lane: 'FEAT',
+      status: 'ACTIVE',
+      messages: [
+        {
+          id: 'm-s-1',
+          sender: 'USER',
+          text: 'Improve iPadOS share-sheet X thread clipping and preserve embedded tables cleanly.',
           createdAt: '08:00 AM',
         },
       ],
-      attachedTiles: [
-        { tileId: 'yantra-ui', commentOverride: 'Keep Pixel 10 Fold & iPad responsive reading HUD.' },
-      ],
-      urgency: 'ASYNC_ZERO_COST',
-      routeOverride: null,
-      agentOverride: null,
-      modelOverride: null,
-      bundleRetrofitTicketId: null,
-      bundledBacklogIds: [],
-      pendingPromotions: [],
       updatedAt: '2026-12-31T08:00:00Z',
     },
   ],
@@ -439,9 +528,9 @@ export const INITIAL_WORKSPACE_STATE: CommandWorkspaceState = {
     {
       id: 'JOB-042',
       projectId: 'anchor',
-      threadId: 'th-anchor-1',
-      threadTitle: '#voice-stall',
+      title: 'Fix 12s silent voice-stall & Anvaya sync swap',
       objective: '12s silent-stall guard + Anvaya storage adapter swap',
+      assignedRegisterCodes: ['BUG-01'],
       complexityTier: 'T2',
       route: 'ULTRA_QUEUE',
       agentLabel: 'Antigravity Coding Agent',
@@ -457,28 +546,28 @@ export const INITIAL_WORKSPACE_STATE: CommandWorkspaceState = {
     },
     {
       id: 'JOB-041',
-      projectId: 'sanchaya',
-      threadId: 'th-sanchaya-1',
-      threadTitle: '#x-thread-clipper',
-      objective: 'Phase A Read-Only Setu Retrofit Audit',
-      complexityTier: 'T2',
-      route: 'ULTRA_QUEUE',
-      agentLabel: 'Antigravity Coding Agent',
-      modelLabel: 'Antigravity Ultra 5x Sub ($0 API)',
+      projectId: 'anchor',
+      title: 'PWA Service Worker Cache Fix',
+      objective: 'Bump sw.js cache key and purge stale assets on deploy',
+      assignedRegisterCodes: ['BUG-00'],
+      complexityTier: 'T1',
+      route: 'GOOGLE_DIRECT',
+      agentLabel: 'Direct Kosh LLM Dispatch',
+      modelLabel: 'Gemini 3.5 Flash-Lite (Direct)',
       zdrEnforced: false,
       status: 'COMPLETED',
-      estimatedCostUsd: 0.0,
-      tokensSaved: 68500,
-      attachedTileIds: ['setu-bridge'],
-      runPacketMd: '# Run Packet JOB-041\nCompleted read-only audit.',
-      createdAt: '08:15 AM',
+      estimatedCostUsd: 0.01,
+      tokensSaved: 18000,
+      attachedTileIds: ['yantra-ui'],
+      runPacketMd: '# Run Packet JOB-041\nClosed BUG-00.',
+      createdAt: 'Yesterday',
     },
   ],
   artifacts: [
     {
       id: 'art-1',
       projectId: 'anchor',
-      threadId: 'th-anchor-1',
+      jobId: 'JOB-041',
       kind: 'PR',
       filename: 'Anchor_PhaseB2_PR41.url',
       version: 'v1.4',
@@ -490,7 +579,7 @@ export const INITIAL_WORKSPACE_STATE: CommandWorkspaceState = {
     {
       id: 'art-2',
       projectId: 'anchor',
-      threadId: 'th-anchor-3',
+      jobId: 'JOB-039',
       kind: 'PDF',
       filename: 'Anchor_Executive_Brief_v1.1.pdf',
       version: 'v1.1',
@@ -502,7 +591,7 @@ export const INITIAL_WORKSPACE_STATE: CommandWorkspaceState = {
     {
       id: 'art-3',
       projectId: 'anchor',
-      threadId: 'th-anchor-2',
+      jobId: 'JOB-042',
       kind: 'DOCX',
       filename: 'Anchor_Retrofit_Audit_v1.docx',
       version: 'v1.0',
@@ -513,20 +602,7 @@ export const INITIAL_WORKSPACE_STATE: CommandWorkspaceState = {
     },
     {
       id: 'art-4',
-      projectId: 'anchor',
-      threadId: 'th-anchor-3',
-      kind: 'XLSX',
-      filename: 'Anchor_6Yr_CapEx_Model_v2.xlsx',
-      version: 'v2.0',
-      url: '#download-xlsx',
-      linterPassed: true,
-      isPinned: false,
-      createdAt: '2026-12-29',
-    },
-    {
-      id: 'art-5',
       projectId: 'sanchaya',
-      threadId: 'th-sanchaya-1',
       kind: 'ZIP',
       filename: 'sanchaya-pwa-v1.0.24.zip',
       version: 'v1.0.24',
