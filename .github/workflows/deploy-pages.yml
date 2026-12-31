@@ -45,8 +45,8 @@ jobs:
               SRC_DIR="/tmp/yantra_unpack"
             fi
 
-            # Sync unpacked files into repo root, preserving .git and .github/workflows
-            rsync -a --exclude='.git' --exclude='.github/workflows' "$SRC_DIR/" ./
+            # Sync unpacked files into repo root, removing stale files while preserving .git and .github
+            rsync -a --delete --exclude='.git' --exclude='.github' --exclude='*.zip' "$SRC_DIR/" ./
 
             # Remove the uploaded ZIP so repo stays clean
             rm -f "$ZIP_FILE"
