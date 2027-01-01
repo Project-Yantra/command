@@ -11,9 +11,15 @@ const DIST_DIR = path.resolve(__dirname, '..', 'dist');
 
 const app = express();
 const PORT = parseInt(process.env.PORT || '8080', 10);
-const APP_VERSION = '2.1.0';
+const APP_VERSION = '2.2.0';
 const DEFAULT_HARNESS = 'antigravity';
 const ALLOWED_STATUSES = new Set(['queued', 'running', 'completed', 'failed']);
+
+// GitHub Repo Bridge defaults (token supplied via Cloud Run Secret Manager / env var)
+const GITHUB_API_BASE = 'https://api.github.com';
+const GITHUB_DEFAULT_OWNER = process.env.GITHUB_DEFAULT_OWNER || 'Project-Yantra';
+const GITHUB_DEFAULT_REPO = process.env.GITHUB_DEFAULT_REPO || 'command';
+const GITHUB_DEFAULT_BRANCH = process.env.GITHUB_DEFAULT_BRANCH || 'main';
 
 // Initialize Firestore using Cloud Run's attached service account (ADC).
 // Connects automatically to the (default) database in asia-south1.
@@ -76,6 +82,64 @@ function sanitizeHarness(rawHarness) {
   return cleaned || DEFAULT_HARNESS;
 }
 
+function getGitHubToken() {
+  return (process.env.GITHUB_TOKEN || '').trim();
+}
+
+function sanitizeRepoSlug(value, fallback) {
+  const raw = (value || fallback || '').trim();
+  if (!/^[a-zA-Z0-9._-]+$/.test(raw)) {
+    throw new Error(`Invalid repository identifier: ${raw}`);
+  }
+  return raw;
+}
+
+function sanitizeRepoPath(filePath) {
+  const cleaned = String(filePath || '').trim().replace(/^\/+/, '');
+  if (!cleaned || cleaned.includes('..') || cleaned.includes('\\')) {
+    throw new Error('Invalid repository file path');
+  }
+  return cleaned;
+}
+
+async function githubRequest(apiPath, options = {}) {
+  const token = getGitHubToken();
+  if (!token) {
+    const err = new Error('GITHUB_TOKEN is not configured on Cloud Run');
+    err.statusCode = 503;
+    throw err;
+  }
+
+  const res = await fetch(`${GITHUB_API_BASE}${apiPath}`, {
+    ...options,
+    headers: {
+      Accept: 'application/vnd.github+json',
+      Authorization: `Bearer ${token}`,
+      'X-GitHub-Api-Version': '2022-11-28',
+      'User-Agent': `yantra-command/${APP_VERSION}`,
+      ...(options.body ? { 'Content-Type': 'application/json' } : {}),
+      ...(options.headers || {}),
+    },
+  });
+
+  const text = await res.text();
+  let data = null;
+  try {
+    data = text ? JSON.parse(text) : null;
+  } catch {
+    data = { raw: text };
+  }
+
+  if (!res.ok) {
+    const err = new Error(data?.message || `GitHub API error (${res.status})`);
+    err.statusCode = res.status;
+    err.detail = data;
+    throw err;
+  }
+
+  return data;
+}
+
 // ============================================================
 // API Routes
 // ============================================================
@@ -89,6 +153,7 @@ app.get('/api/health', async (req, res) => {
     region: process.env.CLOUD_RUN_REGION || 'asia-south1',
     user: user.email,
     authProvider: user.provider,
+    githubBridgeConfigured: Boolean(getGitHubToken()),
     timestamp: new Date().toISOString(),
   });
 });
@@ -383,6 +448,190 @@ app.patch('/api/queue/:packetId', async (req, res) => {
     console.error('[PATCH /api/queue/:packetId] Firestore error:', err);
     return res.status(500).json({
       error: 'Failed to update Run Packet',
+      detail: err.message,
+    });
+  }
+});
+
+// ============================================================
+// Stage 3A: GitHub Repo Bridge (Zero-CLI Read/Write via Fine-Grained PAT)
+// ============================================================
+
+/**
+ * GET /api/repo/status
+ * Checks whether GITHUB_TOKEN is mounted on Cloud Run and returns default repo coordinates.
+ */
+app.get('/api/repo/status', (req, res) => {
+  res.json({
+    ok: true,
+    configured: Boolean(getGitHubToken()),
+    defaultOwner: GITHUB_DEFAULT_OWNER,
+    defaultRepo: GITHUB_DEFAULT_REPO,
+    defaultBranch: GITHUB_DEFAULT_BRANCH,
+  });
+});
+
+/**
+ * GET /api/repo/tree?owner=Project-Yantra&repo=command&branch=main
+ * Returns the full recursive file tree of a repository.
+ */
+app.get('/api/repo/tree', async (req, res) => {
+  try {
+    const owner = sanitizeRepoSlug(req.query.owner, GITHUB_DEFAULT_OWNER);
+    const repo = sanitizeRepoSlug(req.query.repo, GITHUB_DEFAULT_REPO);
+    const branch = sanitizeRepoSlug(req.query.branch, GITHUB_DEFAULT_BRANCH);
+
+    const data = await githubRequest(
+      `/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/git/trees/${encodeURIComponent(branch)}?recursive=1`
+    );
+
+    const files = (data.tree || [])
+      .filter((item) => item.type === 'blob')
+      .map((item) => ({
+        path: item.path,
+        sha: item.sha,
+        size: item.size ?? 0,
+      }));
+
+    return res.json({
+      ok: true,
+      owner,
+      repo,
+      branch,
+      truncated: Boolean(data.truncated),
+      count: files.length,
+      files,
+    });
+  } catch (err) {
+    console.error('[GET /api/repo/tree] GitHub error:', err.message);
+    return res.status(err.statusCode || 500).json({
+      error: 'Failed to fetch repository tree',
+      detail: err.message,
+    });
+  }
+});
+
+/**
+ * GET /api/repo/file?owner=Project-Yantra&repo=command&branch=main&path=src/App.tsx
+ * Fetches decoded UTF-8 file contents and current blob SHA.
+ */
+app.get('/api/repo/file', async (req, res) => {
+  try {
+    const owner = sanitizeRepoSlug(req.query.owner, GITHUB_DEFAULT_OWNER);
+    const repo = sanitizeRepoSlug(req.query.repo, GITHUB_DEFAULT_REPO);
+    const branch = sanitizeRepoSlug(req.query.branch, GITHUB_DEFAULT_BRANCH);
+    const filePath = sanitizeRepoPath(req.query.path);
+
+    const encodedPath = filePath.split('/').map(encodeURIComponent).join('/');
+    const data = await githubRequest(
+      `/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/contents/${encodedPath}?ref=${encodeURIComponent(branch)}`
+    );
+
+    if (Array.isArray(data) || data.type !== 'file') {
+      return res.status(400).json({ error: 'Requested path is not a file' });
+    }
+
+    const content = data.content
+      ? Buffer.from(data.content.replace(/\n/g, ''), 'base64').toString('utf8')
+      : '';
+
+    return res.json({
+      ok: true,
+      owner,
+      repo,
+      branch,
+      path: data.path,
+      sha: data.sha,
+      size: data.size,
+      content,
+    });
+  } catch (err) {
+    console.error('[GET /api/repo/file] GitHub error:', err.message);
+    return res.status(err.statusCode || 500).json({
+      error: 'Failed to fetch repository file',
+      detail: err.message,
+    });
+  }
+});
+
+/**
+ * POST /api/repo/commit
+ * Creates or updates a file directly in GitHub (triggers Cloud Build auto-deploy on main).
+ * Body: { owner?, repo?, branch?, path, content, message, sha? }
+ */
+app.post('/api/repo/commit', async (req, res) => {
+  try {
+    const user = getIapUser(req);
+    const {
+      owner: rawOwner,
+      repo: rawRepo,
+      branch: rawBranch,
+      path: rawPath,
+      content,
+      message,
+      sha: providedSha,
+    } = req.body || {};
+
+    if (typeof content !== 'string') {
+      return res.status(400).json({ error: 'Missing file content string' });
+    }
+
+    const owner = sanitizeRepoSlug(rawOwner, GITHUB_DEFAULT_OWNER);
+    const repo = sanitizeRepoSlug(rawRepo, GITHUB_DEFAULT_REPO);
+    const branch = sanitizeRepoSlug(rawBranch, GITHUB_DEFAULT_BRANCH);
+    const filePath = sanitizeRepoPath(rawPath);
+    const encodedPath = filePath.split('/').map(encodeURIComponent).join('/');
+    const commitMessage =
+      (typeof message === 'string' && message.trim()) ||
+      `chore(command): update ${filePath} via Yantra Command`;
+
+    // Resolve current file SHA automatically if not provided
+    let sha = providedSha;
+    if (!sha) {
+      try {
+        const existing = await githubRequest(
+          `/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/contents/${encodedPath}?ref=${encodeURIComponent(branch)}`
+        );
+        if (existing && !Array.isArray(existing) && existing.sha) {
+          sha = existing.sha;
+        }
+      } catch (lookupErr) {
+        if (lookupErr.statusCode !== 404) {
+          throw lookupErr;
+        }
+      }
+    }
+
+    const payload = {
+      message: commitMessage,
+      content: Buffer.from(content, 'utf8').toString('base64'),
+      branch,
+      ...(sha ? { sha } : {}),
+    };
+
+    const result = await githubRequest(
+      `/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/contents/${encodedPath}`,
+      {
+        method: 'PUT',
+        body: JSON.stringify(payload),
+      }
+    );
+
+    return res.json({
+      ok: true,
+      owner,
+      repo,
+      branch,
+      path: result.content?.path || filePath,
+      sha: result.content?.sha,
+      commitSha: result.commit?.sha,
+      commitUrl: result.commit?.html_url,
+      committedBy: user.email,
+    });
+  } catch (err) {
+    console.error('[POST /api/repo/commit] GitHub error:', err.message);
+    return res.status(err.statusCode || 500).json({
+      error: 'Failed to commit file to GitHub',
       detail: err.message,
     });
   }
