@@ -1,0 +1,41 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  html, body {
+    font-family: 'EB Garamond', Georgia, serif;
+    background-color: #EFECE4;
+    color: #1C1E21;
+  }
+}
+
+.font-telemetry {
+  font-family: 'Space Mono', ui-monospace, SFMono-Regular, monospace;
+}
+
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+::-webkit-scrollbar-track {
+  background: #EFECE4;
+}
+::-webkit-scrollbar-thumb {
+  background: #5C403344;
+  border-radius: 3px;
+}
+
+@keyframes yantra-radar-spin {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.animate-radar-sweep {
+  animation: yantra-radar-spin 6s linear infinite;
+  transform-origin: center;
+}
