@@ -1,6 +1,5 @@
 import React, { useRef } from 'react';
 import { MudraState } from '../types/command';
-import { APP_VERSION } from '../data/seedData';
 import {
   Info,
   Coins,
@@ -12,7 +11,10 @@ import {
   Download,
   Upload,
   Radar,
+  GitBranch,
 } from 'lucide-react';
+
+const PLATFORM_BADGE = 'v2.2.0 • STAGE 3A';
 
 interface HeaderCreditPulseProps {
   mudra: MudraState;
@@ -22,6 +24,7 @@ interface HeaderCreditPulseProps {
   inFlightCount: number;
   isLiveOpsOpen: boolean;
   onOpenLiveOps: () => void;
+  onOpenRepoExplorer: () => void;
   onToggleFlightMode: () => void;
   onSyncNow: () => void;
   onExportBackup: () => void;
@@ -40,6 +43,7 @@ export const HeaderCreditPulse: React.FC<HeaderCreditPulseProps> = ({
   inFlightCount,
   isLiveOpsOpen,
   onOpenLiveOps,
+  onOpenRepoExplorer,
   onToggleFlightMode,
   onSyncNow,
   onExportBackup,
@@ -74,7 +78,7 @@ export const HeaderCreditPulse: React.FC<HeaderCreditPulseProps> = ({
                 YANTRA COMMAND
               </span>
               <span className="rounded border border-sage/35 bg-sage/10 px-1.5 py-0.5 font-telemetry text-[10px] font-bold text-sage">
-                {APP_VERSION} • STAGE 1
+                {PLATFORM_BADGE}
               </span>
             </div>
             <div className="flex items-center gap-2 font-telemetry text-[10px] uppercase tracking-wider text-rudraksha">
@@ -97,6 +101,15 @@ export const HeaderCreditPulse: React.FC<HeaderCreditPulseProps> = ({
           >
             <Radar className={`h-3.5 w-3.5 ${inFlightCount > 0 ? 'animate-pulse' : ''}`} />
             <span>{inFlightCount > 0 ? `Live Ops (${inFlightCount})` : 'Live Ops'}</span>
+          </button>
+
+          <button
+            onClick={onOpenRepoExplorer}
+            className="inline-flex items-center gap-1.5 rounded border border-rudraksha/25 bg-shweta px-2.5 py-1.5 font-telemetry text-[10px] font-bold uppercase text-masi transition hover:border-sage hover:text-sage"
+            title="Open GitHub Repo Bridge Explorer & Direct Commit"
+          >
+            <GitBranch className="h-3.5 w-3.5 text-sage" />
+            <span>Repo</span>
           </button>
 
           <button
