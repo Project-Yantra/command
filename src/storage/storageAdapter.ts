@@ -1,6 +1,6 @@
 import { CommandWorkspaceState } from '../types/command';
 import { INITIAL_WORKSPACE_STATE } from '../data/seedData';
-import { pullWorkspaceFromCloud, pushWorkspaceToCloud } from './cloudSyncBridge';
+import { pullWorkspaceFromCloud, pushWorkspaceToCloud } from '../lib/cloudSyncBridge';
 
 export interface StorageAdapter {
   mode: 'STAGE_1_INDEXEDDB' | 'STAGE_2_FULL_GCP';
@@ -40,7 +40,7 @@ async function readLocalWorkspace(): Promise<CommandWorkspaceState | null> {
       };
       req.onerror = () => reject(req.error);
     });
-  } catch (err) {
+  } catch (err: unknown) {
     console.warn('[Yantra Command] IndexedDB read fallback:', err);
     return null;
   }
@@ -56,7 +56,7 @@ async function writeLocalWorkspace(state: CommandWorkspaceState): Promise<void> 
       req.onsuccess = () => resolve();
       req.onerror = () => reject(req.error);
     });
-  } catch (err) {
+  } catch (err: unknown) {
     console.warn('[Yantra Command] IndexedDB save fallback:', err);
   }
 }
@@ -79,7 +79,7 @@ class CloudSyncedStorageAdapter implements StorageAdapter {
 
       try {
         await pushWorkspaceToCloud(stateToPush);
-      } catch (err) {
+      } catch (err: unknown) {
         console.warn('[Yantra Command] Cloud push deferred (offline or unauthenticated):', err);
       }
     }, CLOUD_PUSH_DEBOUNCE_MS);
@@ -97,12 +97,12 @@ class CloudSyncedStorageAdapter implements StorageAdapter {
 
       // First-time cloud bootstrap: seed Firestore from existing local IndexedDB state if present
       if (localState) {
-        void pushWorkspaceToCloud(localState).catch((err) =>
+        void pushWorkspaceToCloud(localState).catch((err: unknown) =>
           console.warn('[Yantra Command] Initial cloud seed skipped:', err)
         );
         return localState;
       }
-    } catch (err) {
+    } catch (err: unknown) {
       console.warn('[Yantra Command] Cloud pull unavailable, using local IndexedDB:', err);
     }
 
@@ -125,7 +125,7 @@ class CloudSyncedStorageAdapter implements StorageAdapter {
 
     try {
       await pushWorkspaceToCloud(INITIAL_WORKSPACE_STATE);
-    } catch (err) {
+    } catch (err: unknown) {
       console.warn('[Yantra Command] Cloud reset deferred (offline):', err);
     }
 
