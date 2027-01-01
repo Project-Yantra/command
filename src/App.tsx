@@ -223,6 +223,113 @@ export default function App() {
     return () => window.clearInterval(timer);
   }, [simSpeed, state.jobs]);
 
+  const handleRemoveProject = (projectId: string) => {
+    setState((prev) => ({
+      ...prev,
+      projects: prev.projects.filter((p) => p.id !== projectId),
+      discussions: prev.discussions.filter((d) => d.projectId !== projectId),
+      jobs: prev.jobs.filter((j) => j.projectId !== projectId),
+      artifacts: prev.artifacts.filter((a) => a.projectId !== projectId),
+    }));
+    if (activeProjectId === projectId) {
+      setActiveProjectId(null);
+    }
+  };
+
+  // Native Pixel / Browser Back-Button Handler (keeps user inside PWA)
+  const hasOpenOverlay =
+    showRepoExplorer ||
+    showWarmMemory ||
+    showPythonWorker ||
+    showNewProject ||
+    showRetrofit ||
+    showAbout ||
+    showGuide ||
+    showMudraAlert ||
+    sdkDrawerOpen ||
+    showLiveOps ||
+    Boolean(activeProjectId);
+
+  useEffect(() => {
+    if (hasOpenOverlay) {
+      window.history.pushState({ yantraNav: true }, '');
+    }
+  }, [
+    showRepoExplorer,
+    showWarmMemory,
+    showPythonWorker,
+    showNewProject,
+    showRetrofit,
+    showAbout,
+    showGuide,
+    showMudraAlert,
+    sdkDrawerOpen,
+    showLiveOps,
+    activeProjectId,
+  ]);
+
+  useEffect(() => {
+    const onPopState = () => {
+      if (showRepoExplorer) {
+        setShowRepoExplorer(false);
+        return;
+      }
+      if (showWarmMemory) {
+        setShowWarmMemory(false);
+        return;
+      }
+      if (showPythonWorker) {
+        setShowPythonWorker(false);
+        return;
+      }
+      if (showNewProject) {
+        setShowNewProject(false);
+        return;
+      }
+      if (showRetrofit) {
+        setShowRetrofit(false);
+        return;
+      }
+      if (showAbout) {
+        setShowAbout(false);
+        return;
+      }
+      if (showGuide) {
+        setShowGuide(false);
+        return;
+      }
+      if (showMudraAlert) {
+        setShowMudraAlert(false);
+        return;
+      }
+      if (sdkDrawerOpen) {
+        setSdkDrawerOpen(false);
+        return;
+      }
+      if (showLiveOps) {
+        setShowLiveOps(false);
+        return;
+      }
+      if (activeProjectId) {
+        setActiveProjectId(null);
+      }
+    };
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
+  }, [
+    showRepoExplorer,
+    showWarmMemory,
+    showPythonWorker,
+    showNewProject,
+    showRetrofit,
+    showAbout,
+    showGuide,
+    showMudraAlert,
+    sdkDrawerOpen,
+    showLiveOps,
+    activeProjectId,
+  ]);
+
   const activeProject = state.projects.find((p) => p.id === activeProjectId) || null;
   const projectDiscussions = activeProject
     ? state.discussions.filter((d) => d.projectId === activeProject.id)
@@ -797,6 +904,7 @@ export default function App() {
             onJumpToResults={(id) => selectProject(id, 'RESULTS')}
             onOpenNewProject={() => setShowNewProject(true)}
             onOpenRetrofit={() => setShowRetrofit(true)}
+            onRemoveProject={handleRemoveProject}
           />
         </div>
       ) : (

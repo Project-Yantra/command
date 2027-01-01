@@ -13,6 +13,7 @@ import {
   CloudOff,
   FolderPlus,
   AlertCircle,
+  Trash2,
 } from 'lucide-react';
 
 interface ProjectHubProps {
@@ -27,6 +28,7 @@ interface ProjectHubProps {
   onJumpToResults: (projectId: string) => void;
   onOpenNewProject: () => void;
   onOpenRetrofit: () => void;
+  onRemoveProject: (projectId: string) => void;
 }
 
 const AGENTS = [
@@ -48,6 +50,7 @@ export const ProjectHub: React.FC<ProjectHubProps> = ({
   onJumpToResults,
   onOpenNewProject,
   onOpenRetrofit,
+  onRemoveProject,
 }) => {
   const remaining = Math.max(
     0,
@@ -261,10 +264,18 @@ export const ProjectHub: React.FC<ProjectHubProps> = ({
             const pPendingSync = pJobs.filter((j) => j.status === 'PENDING_SYNC').length;
 
             return (
-              <button
+              <div
                 key={p.id}
+                role="button"
+                tabIndex={0}
                 onClick={() => onSelectProject(p.id)}
-                className="group flex flex-col justify-between rounded-lg border border-rudraksha/25 bg-shweta p-4 text-left shadow-sm transition hover:border-agni hover:shadow"
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault();
+                    onSelectProject(p.id);
+                  }
+                }}
+                className="group relative flex cursor-pointer flex-col justify-between rounded-lg border border-rudraksha/25 bg-shweta p-4 text-left shadow-sm transition hover:border-agni hover:shadow"
               >
                 <div>
                   <div className="flex items-start justify-between gap-2">
@@ -316,7 +327,21 @@ export const ProjectHub: React.FC<ProjectHubProps> = ({
                     <ArrowRight className="h-4 w-4 text-rudraksha transition group-hover:translate-x-0.5 group-hover:text-agni" />
                   </div>
                 </div>
-              </button>
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    if (window.confirm(`Remove "${p.name}" from your dashboard?`)) {
+                      onRemoveProject(p.id);
+                    }
+                  }}
+                  className="mt-3 inline-flex items-center gap-1 self-end rounded border border-rudraksha/20 bg-vibhuti/60 px-2 py-0.5 font-telemetry text-[10px] text-rudraksha transition hover:border-agni hover:bg-agni/10 hover:text-agni"
+                  title="Remove project from dashboard"
+                >
+                  <Trash2 className="h-3 w-3" />
+                  Remove
+                </button>
+              </div>
             );
           })}
         </div>

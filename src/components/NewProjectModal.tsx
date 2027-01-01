@@ -1,6 +1,7 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Project } from '../types/command';
-import { X, FolderPlus } from 'lucide-react';
+import { AccessibleRepo, listAccessibleRepos, runRetrofitScan } from '../lib/githubBridge';
+import { X, FolderPlus, Loader2 } from 'lucide-react';
 
 interface NewProjectModalProps {
   onClose: () => void;
@@ -13,23 +14,38 @@ export const NewProjectModal: React.FC<NewProjectModalProps> = ({
 }) => {
   const [name, setName] = useState('');
   const [tagline, setTagline] = useState('');
-  const [githubRepo, setGithubRepo] = useState('');
+  const [repoChoice, setRepoChoice] = useState<string>('NONE');
+  const [customRepo, setCustomRepo] = useState('');
+  const [repos, setRepos] = useState<AccessibleRepo[]>([]);
+  const [loadingRepos, setLoadingRepos] = useState(false);
   const [zdrRequired, setZdrRequired] = useState(false);
   const [budgetCap, setBudgetCap] = useState('5');
+
+  useEffect(() => {
+    setLoadingRepos(true);
+    listAccessibleRepos()
+      .then((res) => setRepos(res.repos || []))
+      .catch(() => setRepos([]))
+      .finally(() => setLoadingRepos(false));
+  }, []);
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!name.trim()) return;
     const slug = name.trim().toLowerCase().replace(/[^a-z0-9]+/g, '-');
-    const repo = githubRepo.trim() || `Project-Sutra/${slug}`;
-    const today = new Date().toISOString().slice(0, 10);
+    const resolvedRepo =
+      repoChoice === 'NONE'
+        ? 'No GitHub (Drive / Artifacts)'
+        : repoChoice === 'CUSTOM'
+        ? customRepo.trim() || 'No GitHub (Drive / Artifacts)'
+        : repoChoice;
 
     const project: Project = {
       id: `proj-${slug}-${Date.now()}`,
       slug,
       name: name.trim(),
       tagline: tagline.trim() || 'Native Yantra Command Project',
-      githubRepo: repo,
+      githubRepo: resolvedRepo,
       driveFolder: `/Yantra_Command/Artifacts/${slug}/`,
       retrofitStatus: 'NATIVE',
       repoLockMode: 'SAFE_SEQUENTIAL',
@@ -38,140 +54,150 @@ export const NewProjectModal: React.FC<NewProjectModalProps> = ({
       spentUsd: 0.0,
       summaryMd: `# ${name.trim()} — Living Project Summary\n\n- **Core Mission:** ${
         tagline.trim() || 'Defined in Yantra Command.'
-      }\n- **Governance:** Native Yantra OS project (${
+      }\n- **Source:** ${resolvedRepo}\n- **Governance:** Native Yantra OS project (${
         zdrRequired ? 'B2B ZDR Enforced' : 'Personal Sutra'
-      }), Safe Sequential repo lock.`,
+      }).`,
       library: [],
       memory: {
         VISION: tagline.trim() || `${name.trim()} built natively on Yantra OS.`,
         DECISIONS: zdrRequired
-          ? '- Enforce OpenRouter ZDR (provider.zdr: true) on all API fallbacks.\n- Default to Safe Sequential repo lock.'
-          : '- Native Yantra OS project from Day 1.\n- Default to Ultra Queue ($0 API) for multi-file builds.',
-        AGENTS_MD: 'Use agent/* branches; keep state IndexedDB-first and zero-CLI deployable.',
-        BRAND_RULES: zdrRequired
-          ? 'B2B airlocked identity (strict separation from personal Sutra branding).'
-          : 'Sutra Dhyan Two-Voice (EB Garamond + Space Mono) and Five Mineral Pigments.',
-        CHANGELOG: `- ${today}: Created native project in Yantra Command v1.6.`,
+          ? '- Enforce OpenRouter ZDR (zero data retention) on all B2B calls.'
+          : '- Personal Sutra Dhyan aesthetic and browser-first workflow.',
+        CONSTRAINTS: '- Stay in chat mode; let Command manage Warm Memory and Python Worker.',
+        OPEN_QUESTIONS: '- Define first deliverable in Discussions.',
       },
-      pendingPromotions: [],
-      retrofitBacklog: [],
       register: [],
-      activeJobSheet: {
-        title: `${name.trim()} — Initial Architecture & Scaffold`,
-        instructions: '',
-        acceptanceCriteria: '',
-        assignedRegisterIds: [],
-        attachedTiles: [
-          { tileId: 'yantra-memory', commentOverride: '' },
-          { tileId: 'yantra-ui', commentOverride: '' },
-        ],
-        urgency: 'ASYNC_ZERO_COST',
-        routeOverride: null,
-        agentOverride: null,
-        modelOverride: null,
-        bundleRetrofitTicketId: null,
-      },
     };
+
+    if (resolvedRepo.includes('/')) {
+      runRetrofitScan({
+        fullName: resolvedRepo,
+        projectSlug: slug,
+        projectName: name.trim(),
+      }).catch(() => {
+        // best-effort background scan
+      });
+    }
 
     onCreateProject(project);
     onClose();
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-masi/50 p-4 backdrop-blur-sm">
-      <div className="relative w-full max-w-lg rounded-lg border border-rudraksha/30 bg-shweta p-6 shadow-xl">
-        <button
-          onClick={onClose}
-          className="absolute right-4 top-4 rounded p-1 text-rudraksha hover:bg-vibhuti"
-          aria-label="Close"
-        >
-          <X className="h-5 w-5" />
-        </button>
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-masi/55 p-3 backdrop-blur-sm sm:p-5">
+      <div className="w-full max-w-lg overflow-hidden rounded-lg border border-rudraksha/30 bg-shweta shadow-2xl">
+        <div className="flex items-center justify-between border-b border-rudraksha/20 bg-vibhuti px-4 py-3">
+          <div className="flex items-center gap-2">
+            <FolderPlus className="h-5 w-5 text-agni" />
+            <div>
+              <h2 className="font-serif text-lg font-semibold text-masi">New Project</h2>
+              <p className="font-telemetry text-[10px] uppercase tracking-wider text-rudraksha">
+                Chat-Driven Workspace • Optional GitHub Link
+              </p>
+            </div>
+          </div>
+          <button
+            onClick={onClose}
+            className="rounded p-1 text-rudraksha hover:bg-rudraksha/10 hover:text-masi"
+          >
+            <X className="h-5 w-5" />
+          </button>
+        </div>
 
-        <p className="font-telemetry text-[10px] uppercase tracking-widest text-sage">
-          NATIVE YANTRA OS WORKSPACE
-        </p>
-        <h2 className="mt-1 font-serif text-2xl font-semibold text-masi">
-          Create New Project
-        </h2>
-        <p className="mt-1 text-sm text-masi/80">
-          Spin up a brand-new project with a living SUMMARY.md, &lt;4k Memory Vault, traceable Register, and Job Sheet.
-        </p>
-
-        <form onSubmit={handleSubmit} className="mt-4 space-y-3">
+        <form onSubmit={handleSubmit} className="space-y-3.5 p-4">
           <div>
-            <label className="block font-telemetry text-[10px] uppercase text-rudraksha">
+            <label className="mb-1 block font-telemetry text-[10px] font-bold uppercase text-rudraksha">
               Project Name *
             </label>
             <input
-              required
               value={name}
               onChange={(e) => setName(e.target.value)}
-              placeholder="e.g., Shvaas Breath Studio"
-              className="mt-1 w-full rounded border border-rudraksha/30 bg-vibhuti/50 px-3 py-2 text-sm text-masi focus:border-sage focus:outline-none"
+              required
+              placeholder="e.g. Sutra Intranet"
+              className="w-full rounded border border-rudraksha/25 bg-shweta px-3 py-2 font-telemetry text-xs text-masi focus:border-sage focus:outline-none"
             />
           </div>
 
           <div>
-            <label className="block font-telemetry text-[10px] uppercase text-rudraksha">
-              One-Line Purpose / Tagline
+            <label className="mb-1 block font-telemetry text-[10px] font-bold uppercase text-rudraksha">
+              Short Goal / Tagline
             </label>
             <input
               value={tagline}
               onChange={(e) => setTagline(e.target.value)}
-              placeholder="e.g., Non-medical wellness & ambient breath intelligence"
-              className="mt-1 w-full rounded border border-rudraksha/30 bg-vibhuti/50 px-3 py-2 text-sm text-masi focus:border-sage focus:outline-none"
+              placeholder="e.g. Private Drive-hosted Sutra HTML CMS"
+              className="w-full rounded border border-rudraksha/25 bg-shweta px-3 py-2 font-telemetry text-xs text-masi focus:border-sage focus:outline-none"
             />
           </div>
 
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-            <div>
-              <label className="block font-telemetry text-[10px] uppercase text-rudraksha">
-                GitHub Org/Repo (Optional)
-              </label>
+          <div>
+            <label className="mb-1 flex items-center justify-between font-telemetry text-[10px] font-bold uppercase text-rudraksha">
+              <span>GitHub Repository (Optional)</span>
+              {loadingRepos && <Loader2 className="h-3 w-3 animate-spin text-sage" />}
+            </label>
+            <select
+              value={repoChoice}
+              onChange={(e) => setRepoChoice(e.target.value)}
+              className="w-full rounded border border-rudraksha/25 bg-shweta px-3 py-2 font-telemetry text-xs text-masi focus:border-sage focus:outline-none"
+            >
+              <option value="NONE">No GitHub Repo (Drive / Artifacts Only)</option>
+              {repos.map((r) => (
+                <option key={r.fullName} value={r.fullName}>
+                  {r.fullName} {r.private ? '(private)' : '(public)'}
+                </option>
+              ))}
+              <option value="CUSTOM">Custom owner/repo...</option>
+            </select>
+            {repoChoice === 'CUSTOM' && (
               <input
-                value={githubRepo}
-                onChange={(e) => setGithubRepo(e.target.value)}
-                placeholder="Project-Sutra/shvaas"
-                className="mt-1 w-full rounded border border-rudraksha/30 bg-vibhuti/50 px-3 py-2 font-telemetry text-xs text-masi focus:border-sage focus:outline-none"
+                value={customRepo}
+                onChange={(e) => setCustomRepo(e.target.value)}
+                placeholder="e.g. Project-Sutra/my-repo"
+                className="mt-2 w-full rounded border border-rudraksha/25 bg-shweta px-3 py-2 font-telemetry text-xs text-masi focus:border-sage focus:outline-none"
               />
-            </div>
+            )}
+          </div>
 
+          <div className="grid grid-cols-2 gap-3">
             <div>
-              <label className="block font-telemetry text-[10px] uppercase text-rudraksha">
-                Monthly Ops Budget Cap ($)
+              <label className="mb-1 block font-telemetry text-[10px] font-bold uppercase text-rudraksha">
+                Monthly Budget Cap ($)
               </label>
               <input
                 type="number"
                 min="1"
-                max="40"
                 value={budgetCap}
                 onChange={(e) => setBudgetCap(e.target.value)}
-                className="mt-1 w-full rounded border border-rudraksha/30 bg-vibhuti/50 px-3 py-2 font-telemetry text-xs text-masi focus:border-sage focus:outline-none"
+                className="w-full rounded border border-rudraksha/25 bg-shweta px-3 py-2 font-telemetry text-xs text-masi focus:border-sage focus:outline-none"
               />
             </div>
+            <label className="mt-5 flex cursor-pointer items-center gap-2 font-telemetry text-xs text-masi">
+              <input
+                type="checkbox"
+                checked={zdrRequired}
+                onChange={(e) => setZdrRequired(e.target.checked)}
+                className="accent-agni"
+              />
+              B2B ZDR Mode
+            </label>
           </div>
 
-          <label className="flex cursor-pointer items-center gap-2 pt-1 text-xs text-masi">
-            <input
-              type="checkbox"
-              checked={zdrRequired}
-              onChange={(e) => setZdrRequired(e.target.checked)}
-              className="accent-sage"
-            />
-            <span>
-              B2B / Confidential — enforce OpenRouter Zero Data Retention (blocks{' '}
-              <code className="font-telemetry">:free</code> endpoints)
-            </span>
-          </label>
-
-          <button
-            type="submit"
-            className="mt-2 inline-flex w-full items-center justify-center gap-2 rounded bg-sage px-4 py-2 font-telemetry text-xs font-bold uppercase text-shweta hover:opacity-90"
-          >
-            <FolderPlus className="h-4 w-4" />
-            Create Project &amp; Open Cockpit
-          </button>
+          <div className="flex justify-end gap-2 pt-2">
+            <button
+              type="button"
+              onClick={onClose}
+              className="rounded border border-rudraksha/25 px-3 py-1.5 font-telemetry text-xs text-rudraksha hover:text-masi"
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              disabled={!name.trim()}
+              className="rounded bg-agni px-4 py-1.5 font-telemetry text-xs font-bold uppercase text-shweta hover:opacity-90 disabled:opacity-50"
+            >
+              Create Project
+            </button>
+          </div>
         </form>
       </div>
     </div>

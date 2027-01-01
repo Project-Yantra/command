@@ -11,7 +11,7 @@ const DIST_DIR = path.resolve(__dirname, '..', 'dist');
 
 const app = express();
 const PORT = parseInt(process.env.PORT || '8080', 10);
-const APP_VERSION = '2.6.0';
+const APP_VERSION = '2.7.0';
 const DEFAULT_HARNESS = 'antigravity';
 const ALLOWED_STATUSES = new Set(['queued', 'running', 'completed', 'failed']);
 
@@ -660,6 +660,145 @@ app.get('/api/repo/status', (req, res) => {
     defaultRepo: GITHUB_DEFAULT_REPO,
     defaultBranch: GITHUB_DEFAULT_BRANCH,
   });
+});
+
+
+/**
+ * GET /api/github/repos
+ * Lists repositories accessible to the configured GitHub PAT across user & orgs.
+ */
+app.get('/api/github/repos', async (req, res) => {
+  try {
+    const token = getGitHubToken();
+    if (!token) {
+      return res.json({ ok: true, configured: false, count: 0, repos: [] });
+    }
+    const ghRes = await fetch(
+      'https://api.github.com/user/repos?per_page=100&sort=updated&affiliation=owner,collaborator,organization_member',
+      {
+        headers: {
+          Authorization: `Bearer ${token}`,
+          Accept: 'application/vnd.github+json',
+          'User-Agent': 'yantra-command',
+        },
+      }
+    );
+    if (!ghRes.ok) {
+      const errText = await ghRes.text();
+      return res.status(ghRes.status).json({
+        error: 'Failed to list GitHub repos',
+        detail: errText.slice(0, 300),
+      });
+    }
+    const raw = await ghRes.json();
+    const repos = (Array.isArray(raw) ? raw : []).map((r) => ({
+      fullName: r.full_name,
+      owner: r.owner?.login || '',
+      name: r.name || '',
+      private: Boolean(r.private),
+      defaultBranch: r.default_branch || 'main',
+      description: r.description || '',
+    }));
+    return res.json({ ok: true, configured: true, count: repos.length, repos });
+  } catch (err) {
+    console.error('[GET /api/github/repos] Error:', err.message);
+    return res.status(500).json({ error: 'Failed to fetch GitHub repos', detail: err.message });
+  }
+});
+
+/**
+ * POST /api/github/retrofit-scan
+ * Reads top-level tree, README.md, and package.json of a repo and indexes a concise
+ * summary into Firestore Warm Memory for the project.
+ */
+app.post('/api/github/retrofit-scan', async (req, res) => {
+  try {
+    const user = getIapUser(req);
+    const token = getGitHubToken();
+    const { fullName = '', projectSlug = 'general', projectName = '' } = req.body || {};
+
+    if (!fullName || !String(fullName).includes('/')) {
+      return res.status(400).json({ error: 'Expected fullName in owner/repo format' });
+    }
+    if (!token) {
+      return res.status(400).json({ error: 'GITHUB_TOKEN is not configured on Cloud Run' });
+    }
+
+    const [owner, repo] = String(fullName).trim().split('/');
+    const headers = {
+      Authorization: `Bearer ${token}`,
+      Accept: 'application/vnd.github+json',
+      'User-Agent': 'yantra-command',
+    };
+
+    const fetchOptionalFile = async (path) => {
+      try {
+        const r = await fetch(
+          `https://api.github.com/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/contents/${path}`,
+          { headers }
+        );
+        if (!r.ok) return null;
+        const j = await r.json();
+        if (j && j.content) {
+          return Buffer.from(j.content, 'base64').toString('utf-8');
+        }
+      } catch {
+        // ignore missing optional file
+      }
+      return null;
+    };
+
+    let topFiles = [];
+    try {
+      const treeRes = await fetch(
+        `https://api.github.com/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/contents`,
+        { headers }
+      );
+      if (treeRes.ok) {
+        const entries = await treeRes.json();
+        if (Array.isArray(entries)) {
+          topFiles = entries.map((e) => `${e.type === 'dir' ? '[dir]' : '[file]'} ${e.name}`);
+        }
+      }
+    } catch {
+      // ignore
+    }
+
+    const readme = (await fetchOptionalFile('README.md')) || '';
+    const pkg = (await fetchOptionalFile('package.json')) || '';
+
+    const summaryParts = [
+      `Repository: ${owner}/${repo}`,
+      `Top-level structure (${topFiles.length} entries):\n${topFiles.slice(0, 40).join(', ')}`,
+    ];
+    if (pkg) {
+      summaryParts.push(`package.json (excerpt):\n${pkg.slice(0, 1200)}`);
+    }
+    if (readme) {
+      summaryParts.push(`README.md (excerpt):\n${readme.slice(0, 2000)}`);
+    }
+
+    const summaryText = summaryParts.join('\n\n');
+    const memRes = await saveWarmMemoryFromChat(
+      user.email,
+      projectSlug || repo,
+      `${projectName || repo} — GitHub Retrofit Scan (${owner}/${repo})`,
+      summaryText,
+      ['retrofit', 'github-scan', repo]
+    );
+
+    return res.json({
+      ok: true,
+      fullName: `${owner}/${repo}`,
+      topLevelCount: topFiles.length,
+      hasReadme: Boolean(readme),
+      hasPackageJson: Boolean(pkg),
+      chunksIndexed: memRes.chunksIndexed,
+    });
+  } catch (err) {
+    console.error('[POST /api/github/retrofit-scan] Error:', err.message);
+    return res.status(500).json({ error: 'Retrofit scan failed', detail: err.message });
+  }
 });
 
 /**

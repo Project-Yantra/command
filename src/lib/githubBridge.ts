@@ -123,3 +123,41 @@ export function commitRepoFile(params: {
     body: JSON.stringify(params),
   });
 }
+
+
+export interface AccessibleRepo {
+  fullName: string;
+  owner: string;
+  name: string;
+  private: boolean;
+  defaultBranch: string;
+  description: string;
+}
+
+export function listAccessibleRepos(): Promise<{
+  ok: boolean;
+  configured: boolean;
+  count: number;
+  repos: AccessibleRepo[];
+}> {
+  return bridgeFetch('/api/github/repos', { method: 'GET' });
+}
+
+export function runRetrofitScan(params: {
+  fullName: string;
+  projectSlug: string;
+  projectName: string;
+}): Promise<{
+  ok: boolean;
+  fullName: string;
+  topLevelCount: number;
+  hasReadme: boolean;
+  hasPackageJson: boolean;
+  chunksIndexed: number;
+}> {
+  return bridgeFetch('/api/github/retrofit-scan', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(params),
+  });
+}
