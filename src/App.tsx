@@ -33,6 +33,7 @@ import { LiveOpsFloor } from './components/LiveOpsFloor';
 import { createFlightFromJob, FlightTelemetry, totalRouteDuration } from './utils/flightSimulator';
 import { AboutModal } from './components/AboutModal';
 import { QuickGuideModal } from './components/QuickGuideModal';
+import { RepoExplorerModal } from './components/RepoExplorerModal';
 import { ArrowLeft, Lock, Package, RotateCcw } from 'lucide-react';
 
 type ProjectTab = 'BRIEF' | 'DISCUSSIONS' | 'REGISTER' | 'JOB_SHEET' | 'RESULTS';
@@ -48,6 +49,7 @@ export default function App() {
   const [showNewProject, setShowNewProject] = useState(false);
   const [showAbout, setShowAbout] = useState(false);
   const [showGuide, setShowGuide] = useState(false);
+  const [showRepoExplorer, setShowRepoExplorer] = useState(false);
   const [showMudraAlert, setShowMudraAlert] = useState(false);
   const [browserOffline, setBrowserOffline] = useState(!navigator.onLine);
   const [flightModeSimulated, setFlightModeSimulated] = useState(false);
@@ -674,6 +676,7 @@ export default function App() {
         inFlightCount={inFlightCount}
         isLiveOpsOpen={showLiveOps}
         onOpenLiveOps={() => setShowLiveOps((v) => !v)}
+        onOpenRepoExplorer={() => setShowRepoExplorer(true)}
         onToggleFlightMode={() => setFlightModeSimulated((v) => !v)}
         onSyncNow={handleSyncNow}
         onExportBackup={handleExportBackup}
@@ -1000,6 +1003,9 @@ export default function App() {
 
       {showAbout && <AboutModal onClose={() => setShowAbout(false)} />}
       {showGuide && <QuickGuideModal onClose={() => setShowGuide(false)} />}
+      {showRepoExplorer && (
+        <RepoExplorerModal onClose={() => setShowRepoExplorer(false)} />
+      )}
     </div>
   );
 }
