@@ -112,7 +112,6 @@ export const INITIAL_WORKSPACE_STATE: CommandWorkspaceState = {
     tokensSavedTotal: 0,
   },
   projects: [],
-  briefs: [],
   discussions: [],
   jobs: [],
   artifacts: [],
