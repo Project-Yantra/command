@@ -11,7 +11,7 @@ const DIST_DIR = path.resolve(__dirname, '..', 'dist');
 
 const app = express();
 const PORT = parseInt(process.env.PORT || '8080', 10);
-const APP_VERSION = '2.5.0';
+const APP_VERSION = '2.6.0';
 const DEFAULT_HARNESS = 'antigravity';
 const ALLOWED_STATUSES = new Set(['queued', 'running', 'completed', 'failed']);
 
@@ -37,6 +37,7 @@ const WORKER_JOBS_COL = 'yantra_command_worker_jobs';
 const WARM_MEMORY_COL = 'yantra_command_warm_memory';
 const WARM_MEMORY_DIM = 768;
 const GEMINI_API_KEY = (process.env.GEMINI_API_KEY || '').trim();
+const GEMINI_MODEL = (process.env.GEMINI_MODEL || 'gemini-3.8-flash').trim();
 
 
 
@@ -342,6 +343,8 @@ app.get('/api/health', async (req, res) => {
     pythonWorkerJob: WORKER_JOB_NAME,
     warmMemoryCollection: WARM_MEMORY_COL,
     geminiEmbeddingConfigured: Boolean(GEMINI_API_KEY),
+    chatOrchestratorConfigured: Boolean(GEMINI_API_KEY),
+    chatModel: GEMINI_MODEL,
     timestamp: new Date().toISOString(),
   });
 });
@@ -1215,6 +1218,335 @@ app.delete('/api/memory/docs/:docId', async (req, res) => {
   } catch (err) {
     console.error('[DELETE /api/memory/docs/:docId] Error:', err.message);
     return res.status(500).json({ error: 'Failed to delete warm memory doc', detail: err.message });
+  }
+});
+
+
+// ============================================================
+// Stage 4: Live Chat Orchestrator (Auto-Memory + Tool Calling)
+// ============================================================
+
+async function recallWarmMemoryForChat(userEmail, projectSlug, queryText, topK = 4) {
+  try {
+    const { vector } = await generateEmbedding(queryText);
+    let baseQuery = db.collection(WARM_MEMORY_COL).where('owner', '==', userEmail);
+    if (projectSlug) {
+      const safeProject = String(projectSlug).replace(/[^a-zA-Z0-9_-]/g, '_');
+      baseQuery = baseQuery.where('project', '==', safeProject);
+    }
+
+    try {
+      const snap = await baseQuery
+        .findNearest({
+          vectorField: 'embedding',
+          queryVector: FieldValue.vector(vector),
+          limit: topK,
+          distanceMeasure: 'COSINE',
+          distanceResultField: 'vector_distance',
+        })
+        .get();
+      return snap.docs.map((d) => d.data());
+    } catch {
+      const snap = await baseQuery.limit(50).get();
+      return snap.docs
+        .map((d) => {
+          const data = d.data();
+          const rawVec =
+            data.embedding && typeof data.embedding.toArray === 'function'
+              ? data.embedding.toArray()
+              : Array.isArray(data.embedding)
+              ? data.embedding
+              : null;
+          return { ...data, _dist: rawVec ? cosineDistance(vector, rawVec) : 1 };
+        })
+        .sort((a, b) => a._dist - b._dist)
+        .slice(0, topK);
+    }
+  } catch (err) {
+    console.warn('[Stage4] Warm memory recall skipped:', err.message);
+    return [];
+  }
+}
+
+async function saveWarmMemoryFromChat(userEmail, projectSlug, title, content, tags = []) {
+  const safeProject = String(projectSlug || 'general').replace(/[^a-zA-Z0-9_-]/g, '_');
+  const chunks = chunkText(content);
+  const batchId = `mem_chat_${Date.now()}`;
+  const createdAt = new Date().toISOString();
+
+  for (let i = 0; i < chunks.length; i++) {
+    const { vector, mode } = await generateEmbedding(`${title}\n${chunks[i]}`);
+    const docId = `${batchId}_${i}`;
+    await db.collection(WARM_MEMORY_COL).doc(docId).set({
+      docId,
+      batchId,
+      owner: userEmail,
+      project: safeProject,
+      title: String(title),
+      sourceType: 'chat-auto-memory',
+      tags: Array.isArray(tags) ? tags.map(String).slice(0, 12) : [],
+      chunkIndex: i,
+      totalChunks: chunks.length,
+      content: chunks[i],
+      embedding: FieldValue.vector(vector),
+      embeddingMode: mode,
+      createdAt,
+      updatedAt: createdAt,
+      serverTimestamp: FieldValue.serverTimestamp(),
+    });
+  }
+  return { ok: true, chunksIndexed: chunks.length, project: safeProject, title };
+}
+
+async function dispatchWorkerFromChat(userEmail, projectSlug, title, script) {
+  const jobId = `pyjob_${Date.now()}`;
+  const createdAt = new Date().toISOString();
+  const safeProject = String(projectSlug || 'general').replace(/[^a-zA-Z0-9_-]/g, '_');
+
+  await db.collection(WORKER_JOBS_COL).doc(jobId).set({
+    jobId,
+    owner: userEmail,
+    project: safeProject,
+    title: String(title || 'Chat Dispatched Worker Job'),
+    script: String(script),
+    status: 'queued',
+    createdAt,
+    updatedAt: createdAt,
+    serverTimestamp: FieldValue.serverTimestamp(),
+    artifacts: [],
+  });
+
+  const token = await getMetadataAccessToken();
+  const runUrl = `https://run.googleapis.com/v2/projects/${GCP_PROJECT_ID}/locations/${REGION}/jobs/${WORKER_JOB_NAME}:run`;
+  const runRes = await fetch(runUrl, {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${token}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({
+      overrides: {
+        containerOverrides: [
+          {
+            env: [
+              { name: 'YANTRA_JOB_ID', value: jobId },
+              { name: 'YANTRA_PROJECT', value: safeProject },
+            ],
+          },
+        ],
+      },
+    }),
+  });
+
+  if (!runRes.ok) {
+    const errText = await runRes.text();
+    await db.collection(WORKER_JOBS_COL).doc(jobId).update({
+      status: 'failed',
+      stderr: `Cloud Run trigger failed: ${errText}`,
+      updatedAt: new Date().toISOString(),
+    });
+    return { ok: false, jobId, error: errText };
+  }
+
+  return { ok: true, jobId, status: 'queued', message: `Dispatched ${jobId} to ${WORKER_JOB_NAME}. Open Worker modal to download artifacts once completed.` };
+}
+
+const CHAT_TOOLS = [
+  {
+    functionDeclarations: [
+      {
+        name: 'save_warm_memory',
+        description:
+          'Save an important architectural decision, brand canon, requirement, or spec from this chat into Firestore Warm Memory so future chats automatically recall it.',
+        parameters: {
+          type: 'OBJECT',
+          properties: {
+            title: { type: 'STRING', description: 'Short descriptive title for the memory entry' },
+            content: { type: 'STRING', description: 'The full decision, spec, or canon to remember' },
+            tags: {
+              type: 'ARRAY',
+              items: { type: 'STRING' },
+              description: 'Optional short tags',
+            },
+          },
+          required: ['title', 'content'],
+        },
+      },
+      {
+        name: 'run_python_worker',
+        description:
+          'Dispatch a Python 3.12 script to the background Cloud Run job (yantra-python-worker, 2 GiB RAM, 60-min timeout) to generate HTML bundles, ZIPs, DOCX, PDFs, or run data tasks. Scripts must write output files into os.environ["YANTRA_OUTPUT_DIR"].',
+        parameters: {
+          type: 'OBJECT',
+          properties: {
+            title: { type: 'STRING', description: 'Short title for the background job' },
+            script: {
+              type: 'STRING',
+              description: 'Complete Python 3.12 script writing artifacts to os.environ["YANTRA_OUTPUT_DIR"]',
+            },
+          },
+          required: ['title', 'script'],
+        },
+      },
+    ],
+  },
+];
+
+/**
+ * POST /api/chat
+ * Stage 4 live chat orchestrator: auto-recalls Warm Memory, calls Gemini with tool-calling,
+ * executes memory saves or Python worker dispatches automatically, and returns the final reply.
+ */
+app.post('/api/chat', async (req, res) => {
+  try {
+    const user = getIapUser(req);
+    const {
+      projectSlug = 'general',
+      projectName = 'Yantra Command',
+      threadTitle = 'General Thread',
+      message = '',
+      history = [],
+    } = req.body || {};
+
+    if (!message || typeof message !== 'string' || !message.trim()) {
+      return res.status(400).json({ error: 'Missing chat message' });
+    }
+
+    if (!GEMINI_API_KEY) {
+      return res.json({
+        ok: true,
+        configured: false,
+        model: 'unconfigured',
+        memoryHitsCount: 0,
+        toolEvents: [],
+        reply:
+          'Stage 4 Chat Orchestrator is wired, but GEMINI_API_KEY is not set on Cloud Run yet. Run this once in Cloud Shell to activate live chat + auto-memory:\n\ngcloud run services update yantra-command --region asia-south1 --update-env-vars GEMINI_API_KEY=YOUR_KEY',
+      });
+    }
+
+    // 1. Auto-recall relevant Warm Memory chunks
+    const memoryHits = await recallWarmMemoryForChat(user.email, projectSlug, message, 4);
+    const memoryContext =
+      memoryHits.length > 0
+        ? memoryHits
+            .map((m, i) => `[Memory ${i + 1}: ${m.title}]\n${m.content}`)
+            .join('\n\n')
+        : 'No prior Warm Memory entries found for this project yet.';
+
+    const systemInstruction = `You are Yantra Command's built-in AI orchestrator for Arvind Bajaj.
+Active Project: ${projectName} (slug: ${projectSlug})
+Active Thread: ${threadTitle}
+Operating Style:
+- Keep responses concise, direct, and mobile-friendly (Pixel workflow).
+- The user prefers staying purely in chat mode without manually touching GitHub, GCP Console, or admin modals.
+- When the user locks in a requirement, brand canon, or key decision, proactively call save_warm_memory so it persists across future chats.
+- When the user asks to generate a multi-file site bundle, ZIP, DOCX, PDF, or heavy build, proactively call run_python_worker with a complete Python 3.12 script that writes outputs into os.environ["YANTRA_OUTPUT_DIR"].
+
+Recalled Warm Memory for this project:
+${memoryContext}`;
+
+    const contents = [];
+    const safeHistory = Array.isArray(history) ? history.slice(-12) : [];
+    for (const h of safeHistory) {
+      if (!h || !h.text) continue;
+      contents.push({
+        role: h.sender === 'USER' ? 'user' : 'model',
+        parts: [{ text: String(h.text).slice(0, 4000) }],
+      });
+    }
+    contents.push({ role: 'user', parts: [{ text: message }] });
+
+    const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
+      GEMINI_MODEL
+    )}:generateContent?key=${encodeURIComponent(GEMINI_API_KEY)}`;
+
+    const toolEvents = [];
+    let finalReply = '';
+
+    for (let step = 0; step < 3; step++) {
+      const apiRes = await fetch(endpoint, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          system_instruction: { parts: [{ text: systemInstruction }] },
+          contents,
+          tools: CHAT_TOOLS,
+        }),
+      });
+
+      if (!apiRes.ok) {
+        const errBody = await apiRes.text();
+        throw new Error(`Gemini API ${apiRes.status}: ${errBody.slice(0, 300)}`);
+      }
+
+      const data = await apiRes.json();
+      const parts = data?.candidates?.[0]?.content?.parts || [];
+      const fnCalls = parts.filter((p) => p.functionCall);
+
+      if (fnCalls.length === 0) {
+        finalReply = parts
+          .map((p) => p.text || '')
+          .join('\n')
+          .trim();
+        break;
+      }
+
+      contents.push({ role: 'model', parts });
+      const fnResponseParts = [];
+
+      for (const callPart of fnCalls) {
+        const { name, args = {} } = callPart.functionCall;
+        let result;
+        if (name === 'save_warm_memory') {
+          result = await saveWarmMemoryFromChat(
+            user.email,
+            projectSlug,
+            args.title || threadTitle,
+            args.content || '',
+            args.tags || []
+          );
+          toolEvents.push(`Saved to Memory: "${result.title}" (${result.chunksIndexed} chunk)`);
+        } else if (name === 'run_python_worker') {
+          result = await dispatchWorkerFromChat(
+            user.email,
+            projectSlug,
+            args.title || 'Chat Build Job',
+            args.script || ''
+          );
+          toolEvents.push(
+            result.ok
+              ? `Dispatched Worker: ${result.jobId}`
+              : `Worker dispatch failed: ${result.jobId}`
+          );
+        } else {
+          result = { error: `Unknown tool: ${name}` };
+        }
+
+        fnResponseParts.push({
+          functionResponse: {
+            name,
+            response: { result },
+          },
+        });
+      }
+
+      contents.push({ role: 'user', parts: fnResponseParts });
+    }
+
+    return res.json({
+      ok: true,
+      configured: true,
+      model: GEMINI_MODEL,
+      memoryHitsCount: memoryHits.length,
+      toolEvents,
+      reply: finalReply || 'Completed background action.',
+    });
+  } catch (err) {
+    console.error('[POST /api/chat] Error:', err.message);
+    return res.status(500).json({
+      error: 'Chat orchestrator failed',
+      detail: err.message,
+    });
   }
 });
 

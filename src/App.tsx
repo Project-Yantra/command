@@ -34,6 +34,7 @@ import { createFlightFromJob, FlightTelemetry, totalRouteDuration } from './util
 import { AboutModal } from './components/AboutModal';
 import { QuickGuideModal } from './components/QuickGuideModal';
 import { RepoExplorerModal } from './components/RepoExplorerModal';
+import { sendOrchestratedChat } from './lib/chatOrchestratorBridge';
 import { WarmMemoryModal } from './components/WarmMemoryModal';
 import { PythonWorkerModal } from './components/PythonWorkerModal';
 import { ArrowLeft, Lock, Package, RotateCcw } from 'lucide-react';
@@ -476,8 +477,18 @@ export default function App() {
     setActiveThreadId(newThread.id);
   };
 
-  const handleSendMessage = (threadId: string, text: string, attachments: ChatAttachment[]) => {
+  const handleSendMessage = async (threadId: string, text: string, attachments: ChatAttachment[]) => {
     const now = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+    const userMsgId = `msg-${Date.now()}`;
+    const replyMsgId = `msg-${Date.now() + 1}`;
+    const userText = text || '(Attached files)';
+
+    const targetThread = state.discussions.find((d) => d.id === threadId);
+    const historySnapshot = (targetThread?.messages || []).slice(-10).map((m) => ({
+      sender: m.sender,
+      text: m.text,
+    }));
+
     setState((prev) => ({
       ...prev,
       discussions: prev.discussions.map((d) =>
@@ -487,18 +498,18 @@ export default function App() {
               messages: [
                 ...d.messages,
                 {
-                  id: `msg-${Date.now()}`,
+                  id: userMsgId,
                   sender: 'USER',
-                  text: text || '(Attached files)',
+                  text: userText,
                   attachments,
                   createdAt: now,
                 },
                 {
-                  id: `msg-${Date.now() + 1}`,
+                  id: replyMsgId,
                   sender: 'COMMAND',
                   text: isOffline
                     ? 'Saved locally in Flight Mode. Ready to Log to Register or append to SUMMARY.md.'
-                    : 'Captured in thread. Use "Log to Register" when ready to track or push to a Job Sheet.',
+                    : 'Thinking & checking Warm Memory...',
                   createdAt: now,
                 },
               ],
@@ -506,6 +517,52 @@ export default function App() {
           : d
       ),
     }));
+
+    if (isOffline) return;
+
+    try {
+      const res = await sendOrchestratedChat({
+        projectSlug: activeProject?.slug || 'general',
+        projectName: activeProject?.name || 'Yantra Command',
+        threadTitle: targetThread?.title || 'General Thread',
+        message: userText,
+        history: historySnapshot,
+      });
+
+      const metaParts: string[] = [];
+      if (res.memoryHitsCount > 0) metaParts.push(`Recalled ${res.memoryHitsCount} memory chunk(s)`);
+      if (res.toolEvents.length > 0) metaParts.push(...res.toolEvents);
+      const footer = metaParts.length > 0 ? `\n\n— ${metaParts.join(' • ')}` : '';
+
+      setState((prev) => ({
+        ...prev,
+        discussions: prev.discussions.map((d) =>
+          d.id === threadId
+            ? {
+                ...d,
+                messages: d.messages.map((m) =>
+                  m.id === replyMsgId ? { ...m, text: `${res.reply}${footer}` } : m
+                ),
+              }
+            : d
+        ),
+      }));
+    } catch (err: unknown) {
+      const errMsg = err instanceof Error ? err.message : 'Orchestrator request failed';
+      setState((prev) => ({
+        ...prev,
+        discussions: prev.discussions.map((d) =>
+          d.id === threadId
+            ? {
+                ...d,
+                messages: d.messages.map((m) =>
+                  m.id === replyMsgId ? { ...m, text: `Orchestrator error: ${errMsg}` } : m
+                ),
+              }
+            : d
+        ),
+      }));
+    }
   };
 
   const handleAddRegisterItem = (
