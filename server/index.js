@@ -11,7 +11,7 @@ const DIST_DIR = path.resolve(__dirname, '..', 'dist');
 
 const app = express();
 const PORT = parseInt(process.env.PORT || '8080', 10);
-const APP_VERSION = '2.3.0';
+const APP_VERSION = '2.4.0';
 const DEFAULT_HARNESS = 'antigravity';
 const ALLOWED_STATUSES = new Set(['queued', 'running', 'completed', 'failed']);
 
@@ -32,6 +32,12 @@ const GCP_PROJECT_ID = (process.env.GCP_PROJECT_ID || process.env.GOOGLE_CLOUD_P
 const CLOUD_RUN_REGION = (process.env.CLOUD_RUN_REGION || 'asia-south1').trim();
 const WORKER_JOB_NAME = (process.env.WORKER_JOB_NAME || 'yantra-python-worker').trim();
 const WORKER_JOBS_COL = 'yantra_command_worker_jobs';
+
+// Stage 3C: Warm Memory Vector Search config
+const WARM_MEMORY_COL = 'yantra_command_warm_memory';
+const WARM_MEMORY_DIM = 768;
+const GEMINI_API_KEY = (process.env.GEMINI_API_KEY || '').trim();
+
 
 
 // Security headers (configured to allow PWA manifest, service workers, and inline styles)
@@ -224,6 +230,101 @@ async function triggerCloudRunJob(jobId) {
   };
 }
 
+
+// ============================================================
+// Stage 3C: Embedding & Chunking Helpers (768-dim)
+// ============================================================
+
+function chunkText(text, maxChars = 1200, overlap = 150) {
+  const clean = String(text || '').trim();
+  if (!clean) return [];
+  if (clean.length <= maxChars) return [clean];
+  const chunks = [];
+  let start = 0;
+  while (start < clean.length) {
+    const end = Math.min(clean.length, start + maxChars);
+    chunks.push(clean.slice(start, end));
+    if (end >= clean.length) break;
+    start = Math.max(0, end - overlap);
+  }
+  return chunks;
+}
+
+function computeLocalEmbedding(text, dim = WARM_MEMORY_DIM) {
+  const vec = new Float64Array(dim);
+  const tokens = String(text || '')
+    .toLowerCase()
+    .replace(/[^a-z0-9\s_-]/g, ' ')
+    .split(/\s+/)
+    .filter(Boolean);
+
+  for (let i = 0; i < tokens.length; i++) {
+    const gram = tokens[i];
+    let h1 = 2166136261;
+    for (let c = 0; c < gram.length; c++) {
+      h1 ^= gram.charCodeAt(c);
+      h1 = Math.imul(h1, 16777619);
+    }
+    const idx = Math.abs(h1) % dim;
+    vec[idx] += 1.0;
+
+    if (i + 1 < tokens.length) {
+      const bi = gram + '_' + tokens[i + 1];
+      let h2 = 2166136261;
+      for (let c = 0; c < bi.length; c++) {
+        h2 ^= bi.charCodeAt(c);
+        h2 = Math.imul(h2, 16777619);
+      }
+      vec[Math.abs(h2) % dim] += 0.5;
+    }
+  }
+
+  let norm = 0;
+  for (let i = 0; i < dim; i++) norm += vec[i] * vec[i];
+  norm = Math.sqrt(norm) || 1;
+  return Array.from(vec, (v) => Number((v / norm).toFixed(6)));
+}
+
+async function generateEmbedding(text) {
+  if (GEMINI_API_KEY) {
+    try {
+      const url = `https://generativelanguage.googleapis.com/v1beta/models/text-embedding-004:embedContent?key=${encodeURIComponent(GEMINI_API_KEY)}`;
+      const res = await fetch(url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          model: 'models/text-embedding-004',
+          content: { parts: [{ text: String(text || '').slice(0, 8000) }] },
+          outputDimensionality: WARM_MEMORY_DIM,
+        }),
+      });
+      if (res.ok) {
+        const data = await res.json();
+        const values = data?.embedding?.values;
+        if (Array.isArray(values) && values.length === WARM_MEMORY_DIM) {
+          return { vector: values, mode: 'gemini' };
+        }
+      }
+    } catch (err) {
+      console.warn('[WarmMemory] Gemini embedding fallback to local-hash:', err.message);
+    }
+  }
+  return { vector: computeLocalEmbedding(text, WARM_MEMORY_DIM), mode: 'local-hash' };
+}
+
+function cosineDistance(a, b) {
+  if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length) return 1;
+  let dot = 0, na = 0, nb = 0;
+  for (let i = 0; i < a.length; i++) {
+    dot += a[i] * b[i];
+    na += a[i] * a[i];
+    nb += b[i] * b[i];
+  }
+  const denom = Math.sqrt(na) * Math.sqrt(nb);
+  if (!denom) return 1;
+  return Number((1 - dot / denom).toFixed(6));
+}
+
 // ============================================================
 // API Routes
 // ============================================================
@@ -239,6 +340,8 @@ app.get('/api/health', async (req, res) => {
     authProvider: user.provider,
     githubBridgeConfigured: Boolean(getGitHubToken()),
     pythonWorkerJob: WORKER_JOB_NAME,
+    warmMemoryCollection: WARM_MEMORY_COL,
+    geminiEmbeddingConfigured: Boolean(GEMINI_API_KEY),
     timestamp: new Date().toISOString(),
   });
 });
@@ -872,6 +975,246 @@ app.get('/api/worker/jobs/:jobId', async (req, res) => {
       error: 'Failed to fetch worker job',
       detail: err.message,
     });
+  }
+});
+
+
+// ============================================================
+// Stage 3C: Warm Memory Vector Search API (Firestore KNN)
+// ============================================================
+
+/**
+ * POST /api/memory/index
+ * Chunks and indexes a reference document into Firestore with 768-dim vector embeddings.
+ * Body: { project?, title, content, sourceType?, tags? }
+ */
+app.post('/api/memory/index', async (req, res) => {
+  try {
+    const user = getIapUser(req);
+    const {
+      project = 'general',
+      title = 'Untitled Reference',
+      content = '',
+      sourceType = 'reference',
+      tags = [],
+    } = req.body || {};
+
+    if (!content || typeof content !== 'string' || !content.trim()) {
+      return res.status(400).json({ error: 'Missing content to index' });
+    }
+
+    const safeProject = String(project).replace(/[^a-zA-Z0-9_-]/g, '_');
+    const chunks = chunkText(content);
+    const batchId = `mem_${Date.now()}`;
+    const createdAt = new Date().toISOString();
+    const indexedIds = [];
+    let activeMode = 'local-hash';
+
+    for (let i = 0; i < chunks.length; i++) {
+      const chunkContent = chunks[i];
+      const { vector, mode } = await generateEmbedding(`${title}\n${chunkContent}`);
+      activeMode = mode;
+      const docId = `${batchId}_${i}`;
+
+      await db.collection(WARM_MEMORY_COL).doc(docId).set({
+        docId,
+        batchId,
+        owner: user.email,
+        project: safeProject,
+        title: String(title),
+        sourceType: String(sourceType),
+        tags: Array.isArray(tags) ? tags.map(String).slice(0, 12) : [],
+        chunkIndex: i,
+        totalChunks: chunks.length,
+        content: chunkContent,
+        embedding: FieldValue.vector(vector),
+        embeddingMode: mode,
+        createdAt,
+        updatedAt: createdAt,
+        serverTimestamp: FieldValue.serverTimestamp(),
+      });
+
+      indexedIds.push(docId);
+    }
+
+    return res.status(201).json({
+      ok: true,
+      batchId,
+      project: safeProject,
+      title,
+      chunksIndexed: indexedIds.length,
+      docIds: indexedIds,
+      embeddingMode: activeMode,
+      createdAt,
+    });
+  } catch (err) {
+    console.error('[POST /api/memory/index] Error:', err.message);
+    return res.status(500).json({
+      error: 'Failed to index warm memory document',
+      detail: err.message,
+    });
+  }
+});
+
+/**
+ * POST /api/memory/search
+ * Performs Firestore KNN vector search (COSINE) over Warm Memory, pre-filtered by owner (and optional project).
+ * Body: { query, project?, limit? }
+ */
+app.post('/api/memory/search', async (req, res) => {
+  try {
+    const user = getIapUser(req);
+    const { query = '', project = '', limit = 5 } = req.body || {};
+
+    if (!query || typeof query !== 'string' || !query.trim()) {
+      return res.status(400).json({ error: 'Missing search query' });
+    }
+
+    const topK = Math.max(1, Math.min(20, Number(limit) || 5));
+    const { vector, mode } = await generateEmbedding(query);
+
+    let baseQuery = db.collection(WARM_MEMORY_COL).where('owner', '==', user.email);
+    if (project && String(project).trim()) {
+      const safeProject = String(project).replace(/[^a-zA-Z0-9_-]/g, '_');
+      baseQuery = baseQuery.where('project', '==', safeProject);
+    }
+
+    try {
+      const vectorQuery = baseQuery.findNearest({
+        vectorField: 'embedding',
+        queryVector: FieldValue.vector(vector),
+        limit: topK,
+        distanceMeasure: 'COSINE',
+        distanceResultField: 'vector_distance',
+      });
+
+      const snapshot = await vectorQuery.get();
+      const results = snapshot.docs.map((doc) => {
+        const d = doc.data();
+        return {
+          docId: d.docId,
+          project: d.project,
+          title: d.title,
+          sourceType: d.sourceType,
+          chunkIndex: d.chunkIndex,
+          totalChunks: d.totalChunks,
+          content: d.content,
+          tags: d.tags || [],
+          distance: typeof d.vector_distance === 'number' ? Number(d.vector_distance.toFixed(6)) : null,
+          createdAt: d.createdAt,
+        };
+      });
+
+      return res.json({
+        ok: true,
+        searchMode: 'firestore-knn',
+        embeddingMode: mode,
+        count: results.length,
+        results,
+      });
+    } catch (knnErr) {
+      // Graceful fallback if the composite vector index is still building or not yet created
+      console.warn('[POST /api/memory/search] KNN fallback:', knnErr.message);
+      const fallbackSnap = await baseQuery.limit(100).get();
+      const scored = fallbackSnap.docs
+        .map((doc) => {
+          const d = doc.data();
+          const rawVec = d.embedding && typeof d.embedding.toArray === 'function'
+            ? d.embedding.toArray()
+            : Array.isArray(d.embedding) ? d.embedding : null;
+          return {
+            docId: d.docId,
+            project: d.project,
+            title: d.title,
+            sourceType: d.sourceType,
+            chunkIndex: d.chunkIndex,
+            totalChunks: d.totalChunks,
+            content: d.content,
+            tags: d.tags || [],
+            distance: rawVec ? cosineDistance(vector, rawVec) : 1,
+            createdAt: d.createdAt,
+          };
+        })
+        .sort((a, b) => a.distance - b.distance)
+        .slice(0, topK);
+
+      return res.json({
+        ok: true,
+        searchMode: 'in-memory-fallback',
+        indexNotice: 'Firestore vector index not ready yet; used in-memory cosine fallback.',
+        embeddingMode: mode,
+        count: scored.length,
+        results: scored,
+      });
+    }
+  } catch (err) {
+    console.error('[POST /api/memory/search] Error:', err.message);
+    return res.status(500).json({
+      error: 'Failed to search warm memory',
+      detail: err.message,
+    });
+  }
+});
+
+/**
+ * GET /api/memory/docs
+ * Lists indexed Warm Memory chunks for the authenticated user.
+ */
+app.get('/api/memory/docs', async (req, res) => {
+  try {
+    const user = getIapUser(req);
+    const project = String(req.query.project || '').trim();
+    let q = db.collection(WARM_MEMORY_COL).where('owner', '==', user.email);
+    if (project) {
+      q = q.where('project', '==', project.replace(/[^a-zA-Z0-9_-]/g, '_'));
+    }
+    const snap = await q.limit(50).get();
+    const docs = snap.docs
+      .map((doc) => {
+        const d = doc.data();
+        return {
+          docId: d.docId,
+          batchId: d.batchId,
+          project: d.project,
+          title: d.title,
+          sourceType: d.sourceType,
+          chunkIndex: d.chunkIndex,
+          totalChunks: d.totalChunks,
+          preview: String(d.content || '').slice(0, 180),
+          embeddingMode: d.embeddingMode || 'local-hash',
+          createdAt: d.createdAt,
+        };
+      })
+      .sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)));
+
+    return res.json({ ok: true, count: docs.length, docs });
+  } catch (err) {
+    console.error('[GET /api/memory/docs] Error:', err.message);
+    return res.status(500).json({ error: 'Failed to list warm memory docs', detail: err.message });
+  }
+});
+
+/**
+ * DELETE /api/memory/docs/:docId
+ * Deletes a Warm Memory chunk owned by the authenticated user.
+ */
+app.delete('/api/memory/docs/:docId', async (req, res) => {
+  try {
+    const user = getIapUser(req);
+    const { docId } = req.params;
+    const ref = db.collection(WARM_MEMORY_COL).doc(docId);
+    const snap = await ref.get();
+    if (!snap.exists) {
+      return res.status(404).json({ error: 'Warm memory doc not found' });
+    }
+    if (snap.data().owner !== user.email) {
+      return res.status(403).json({ error: 'Forbidden' });
+    }
+    await ref.delete();
+    return res.json({ ok: true, deleted: docId });
+  } catch (err) {
+    console.error('[DELETE /api/memory/docs/:docId] Error:', err.message);
+    return res.status(500).json({ error: 'Failed to delete warm memory doc', detail: err.message });
   }
 });
 

@@ -14,7 +14,7 @@ import {
   GitBranch,
 } from 'lucide-react';
 
-const PLATFORM_BADGE = 'v2.3.0 • STAGE 3B';
+const PLATFORM_BADGE = 'v2.4.0 • STAGE 3C';
 
 interface HeaderCreditPulseProps {
   mudra: MudraState;
