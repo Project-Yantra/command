@@ -11,7 +11,9 @@ const DIST_DIR = path.resolve(__dirname, '..', 'dist');
 
 const app = express();
 const PORT = parseInt(process.env.PORT || '8080', 10);
-const APP_VERSION = '2.0.0';
+const APP_VERSION = '2.1.0';
+const DEFAULT_HARNESS = 'antigravity';
+const ALLOWED_STATUSES = new Set(['queued', 'running', 'completed', 'failed']);
 
 // Initialize Firestore using Cloud Run's attached service account (ADC).
 // Connects automatically to the (default) database in asia-south1.
@@ -28,6 +30,12 @@ app.use(
 );
 app.use(compression());
 app.use(express.json({ limit: '5mb' }));
+
+// Prevent browsers or PWA service workers from caching API responses or stale IAP auth states
+app.use('/api', (req, res, next) => {
+  res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, private');
+  next();
+});
 
 /**
  * Extracts the authenticated user from Google Cloud IAP headers.
@@ -58,6 +66,14 @@ function getIapUser(req) {
 
 function getWorkspaceDocId(email) {
   return email.replace(/[^a-z0-9._-]/gi, '_');
+}
+
+function sanitizeHarness(rawHarness) {
+  if (!rawHarness || typeof rawHarness !== 'string') {
+    return DEFAULT_HARNESS;
+  }
+  const cleaned = rawHarness.trim().toLowerCase().replace(/[^a-z0-9_-]/g, '');
+  return cleaned || DEFAULT_HARNESS;
 }
 
 // ============================================================
@@ -173,19 +189,26 @@ app.put('/api/workspace', async (req, res) => {
 
 /**
  * POST /api/queue/export
- * Records a compiled Run Packet (.md) for Antigravity Drive Queue pickup
- * (/Yantra_Command/Queue/<project>/) and returns the packet metadata.
+ * Records a compiled Run Packet (.md) in Firestore with an optional harness
+ * target ('antigravity' | 'claude-code' | 'webhook' | custom) for runner pickup.
  */
 app.post('/api/queue/export', async (req, res) => {
   try {
     const user = getIapUser(req);
-    const { project = 'general', title = 'Run Packet', markdown = '', metadata = {} } = req.body || {};
+    const {
+      project = 'general',
+      title = 'Run Packet',
+      markdown = '',
+      metadata = {},
+      harness,
+    } = req.body || {};
 
     if (!markdown || typeof markdown !== 'string') {
       return res.status(400).json({ error: 'Missing markdown content for Run Packet' });
     }
 
     const safeProject = String(project).replace(/[^a-zA-Z0-9_-]/g, '_');
+    const resolvedHarness = sanitizeHarness(harness);
     const createdAt = new Date().toISOString();
     const packetId = `pkt_${Date.now()}`;
     const targetDrivePath = `/Yantra_Command/Queue/${safeProject}/${packetId}.md`;
@@ -197,9 +220,11 @@ app.post('/api/queue/export', async (req, res) => {
       title,
       markdown,
       metadata,
+      harness: resolvedHarness,
       targetDrivePath,
       status: 'queued',
       createdAt,
+      updatedAt: createdAt,
       serverTimestamp: FieldValue.serverTimestamp(),
     });
 
@@ -207,6 +232,7 @@ app.post('/api/queue/export', async (req, res) => {
       ok: true,
       packetId,
       targetDrivePath,
+      harness: resolvedHarness,
       status: 'queued',
       createdAt,
     });
@@ -222,34 +248,141 @@ app.post('/api/queue/export', async (req, res) => {
 /**
  * GET /api/queue
  * Lists the latest 25 Run Packets for the authenticated owner.
+ * Supports optional ?harness=<name> and ?status=<status> filtering without requiring extra Firestore indexes.
  */
 app.get('/api/queue', async (req, res) => {
   try {
     const user = getIapUser(req);
+    const filterHarness = req.query.harness ? sanitizeHarness(String(req.query.harness)) : null;
+    const filterStatus = req.query.status ? String(req.query.status).trim().toLowerCase() : null;
+
     const snapshot = await db
       .collection(QUEUE_COL)
       .where('owner', '==', user.email)
       .orderBy('createdAt', 'desc')
-      .limit(25)
+      .limit(50)
       .get();
 
-    const packets = snapshot.docs.map((doc) => {
+    let packets = snapshot.docs.map((doc) => {
       const d = doc.data();
       return {
         packetId: d.packetId,
         project: d.project,
         title: d.title,
+        harness: d.harness || DEFAULT_HARNESS,
         targetDrivePath: d.targetDrivePath,
         status: d.status,
         createdAt: d.createdAt,
+        updatedAt: d.updatedAt || d.createdAt,
       };
     });
 
-    return res.json({ ok: true, packets });
+    if (filterHarness) {
+      packets = packets.filter((p) => p.harness === filterHarness);
+    }
+    if (filterStatus) {
+      packets = packets.filter((p) => p.status === filterStatus);
+    }
+
+    return res.json({ ok: true, packets: packets.slice(0, 25) });
   } catch (err) {
     console.error('[GET /api/queue] Firestore error:', err);
     return res.status(500).json({
       error: 'Failed to list queue packets',
+      detail: err.message,
+    });
+  }
+});
+
+/**
+ * GET /api/queue/:packetId
+ * Fetches a full Run Packet (including markdown and metadata) for any runner/harness.
+ */
+app.get('/api/queue/:packetId', async (req, res) => {
+  try {
+    const user = getIapUser(req);
+    const { packetId } = req.params;
+    const snap = await db.collection(QUEUE_COL).doc(packetId).get();
+
+    if (!snap.exists) {
+      return res.status(404).json({ error: 'Run Packet not found' });
+    }
+
+    const d = snap.data();
+    if (d.owner !== user.email) {
+      return res.status(403).json({ error: 'Forbidden' });
+    }
+
+    return res.json({
+      ok: true,
+      packet: {
+        packetId: d.packetId,
+        project: d.project,
+        title: d.title,
+        harness: d.harness || DEFAULT_HARNESS,
+        markdown: d.markdown,
+        metadata: d.metadata || {},
+        targetDrivePath: d.targetDrivePath,
+        status: d.status,
+        createdAt: d.createdAt,
+        updatedAt: d.updatedAt || d.createdAt,
+      },
+    });
+  } catch (err) {
+    console.error('[GET /api/queue/:packetId] Firestore error:', err);
+    return res.status(500).json({
+      error: 'Failed to fetch Run Packet',
+      detail: err.message,
+    });
+  }
+});
+
+/**
+ * PATCH /api/queue/:packetId
+ * Allows any runner/harness to update packet status ('queued' | 'running' | 'completed' | 'failed').
+ */
+app.patch('/api/queue/:packetId', async (req, res) => {
+  try {
+    const user = getIapUser(req);
+    const { packetId } = req.params;
+    const { status, harness } = req.body || {};
+
+    if (status && !ALLOWED_STATUSES.has(status)) {
+      return res.status(400).json({ error: 'Invalid packet status' });
+    }
+
+    const docRef = db.collection(QUEUE_COL).doc(packetId);
+    const snap = await docRef.get();
+
+    if (!snap.exists) {
+      return res.status(404).json({ error: 'Run Packet not found' });
+    }
+
+    if (snap.data().owner !== user.email) {
+      return res.status(403).json({ error: 'Forbidden' });
+    }
+
+    const updatedAt = new Date().toISOString();
+    const updates = {
+      updatedAt,
+      serverTimestamp: FieldValue.serverTimestamp(),
+    };
+    if (status) updates.status = status;
+    if (harness) updates.harness = sanitizeHarness(harness);
+
+    await docRef.update(updates);
+
+    return res.json({
+      ok: true,
+      packetId,
+      status: updates.status || snap.data().status,
+      harness: updates.harness || snap.data().harness || DEFAULT_HARNESS,
+      updatedAt,
+    });
+  } catch (err) {
+    console.error('[PATCH /api/queue/:packetId] Firestore error:', err);
+    return res.status(500).json({
+      error: 'Failed to update Run Packet',
       detail: err.message,
     });
   }
