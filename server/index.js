@@ -11,7 +11,7 @@ const DIST_DIR = path.resolve(__dirname, '..', 'dist');
 
 const app = express();
 const PORT = parseInt(process.env.PORT || '8080', 10);
-const APP_VERSION = '2.2.0';
+const APP_VERSION = '2.3.0';
 const DEFAULT_HARNESS = 'antigravity';
 const ALLOWED_STATUSES = new Set(['queued', 'running', 'completed', 'failed']);
 
@@ -26,6 +26,13 @@ const GITHUB_DEFAULT_BRANCH = process.env.GITHUB_DEFAULT_BRANCH || 'main';
 const db = new Firestore();
 const WORKSPACES_COL = 'yantra_command_workspaces';
 const QUEUE_COL = 'yantra_command_queue';
+
+// Stage 3B: Cloud Run Jobs Python Worker config
+const GCP_PROJECT_ID = (process.env.GCP_PROJECT_ID || process.env.GOOGLE_CLOUD_PROJECT || '').trim();
+const CLOUD_RUN_REGION = (process.env.CLOUD_RUN_REGION || 'asia-south1').trim();
+const WORKER_JOB_NAME = (process.env.WORKER_JOB_NAME || 'yantra-python-worker').trim();
+const WORKER_JOBS_COL = 'yantra_command_worker_jobs';
+
 
 // Security headers (configured to allow PWA manifest, service workers, and inline styles)
 app.use(
@@ -140,6 +147,83 @@ async function githubRequest(apiPath, options = {}) {
   return data;
 }
 
+
+async function getGcpAccessToken() {
+  const res = await fetch(
+    'http://metadata.google.internal/computeMetadata/v1/instance/service-accounts/default/token',
+    { headers: { 'Metadata-Flavor': 'Google' } }
+  );
+  if (!res.ok) {
+    throw new Error(`Failed to fetch GCP metadata token (${res.status})`);
+  }
+  const data = await res.json();
+  return data.access_token;
+}
+
+async function resolveGcpProjectId() {
+  if (GCP_PROJECT_ID) return GCP_PROJECT_ID;
+  try {
+    const res = await fetch(
+      'http://metadata.google.internal/computeMetadata/v1/project/project-id',
+      { headers: { 'Metadata-Flavor': 'Google' } }
+    );
+    if (res.ok) {
+      return (await res.text()).trim();
+    }
+  } catch {
+    // local dev fallback
+  }
+  return '';
+}
+
+async function triggerCloudRunJob(jobId) {
+  const projectId = await resolveGcpProjectId();
+  if (!projectId) {
+    const err = new Error('GCP_PROJECT_ID could not be resolved');
+    err.statusCode = 503;
+    throw err;
+  }
+
+  const token = await getGcpAccessToken();
+  const url = `https://run.googleapis.com/v2/projects/${encodeURIComponent(projectId)}/locations/${encodeURIComponent(CLOUD_RUN_REGION)}/jobs/${encodeURIComponent(WORKER_JOB_NAME)}:run`;
+
+  const res = await fetch(url, {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${token}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({
+      overrides: {
+        containerOverrides: [
+          {
+            env: [{ name: 'YANTRA_JOB_ID', value: jobId }],
+          },
+        ],
+      },
+    }),
+  });
+
+  const text = await res.text();
+  let data = null;
+  try {
+    data = text ? JSON.parse(text) : null;
+  } catch {
+    data = { raw: text };
+  }
+
+  if (!res.ok) {
+    const err = new Error(data?.error?.message || `Cloud Run Jobs API error (${res.status})`);
+    err.statusCode = res.status;
+    throw err;
+  }
+
+  return {
+    executionName: data?.metadata?.name || data?.name || null,
+    projectId,
+  };
+}
+
 // ============================================================
 // API Routes
 // ============================================================
@@ -154,6 +238,7 @@ app.get('/api/health', async (req, res) => {
     user: user.email,
     authProvider: user.provider,
     githubBridgeConfigured: Boolean(getGitHubToken()),
+    pythonWorkerJob: WORKER_JOB_NAME,
     timestamp: new Date().toISOString(),
   });
 });
@@ -632,6 +717,159 @@ app.post('/api/repo/commit', async (req, res) => {
     console.error('[POST /api/repo/commit] GitHub error:', err.message);
     return res.status(err.statusCode || 500).json({
       error: 'Failed to commit file to GitHub',
+      detail: err.message,
+    });
+  }
+});
+
+
+// ============================================================
+// Stage 3B: Cloud Run Jobs Python Worker API
+// ============================================================
+
+/**
+ * POST /api/worker/run
+ * Dispatches an asynchronous Python task to the dedicated Cloud Run Job container.
+ * Body: { title?, project?, script, inputs?, commitTarget?: { owner?, repo?, branch?, path, message? } }
+ */
+app.post('/api/worker/run', async (req, res) => {
+  try {
+    const user = getIapUser(req);
+    const {
+      title = 'Python Worker Job',
+      project = 'general',
+      script = '',
+      inputs = {},
+      commitTarget = null,
+    } = req.body || {};
+
+    if (!script || typeof script !== 'string') {
+      return res.status(400).json({ error: 'Missing Python script payload' });
+    }
+
+    const jobId = `pyjob_${Date.now()}`;
+    const createdAt = new Date().toISOString();
+
+    await db.collection(WORKER_JOBS_COL).doc(jobId).set({
+      jobId,
+      owner: user.email,
+      project: String(project).replace(/[^a-zA-Z0-9_-]/g, '_'),
+      title,
+      script,
+      inputs,
+      commitTarget,
+      status: 'queued',
+      stdout: '',
+      stderr: '',
+      exitCode: null,
+      artifacts: [],
+      executionName: null,
+      createdAt,
+      updatedAt: createdAt,
+      serverTimestamp: FieldValue.serverTimestamp(),
+    });
+
+    const { executionName } = await triggerCloudRunJob(jobId);
+
+    await db.collection(WORKER_JOBS_COL).doc(jobId).update({
+      executionName,
+      updatedAt: new Date().toISOString(),
+    });
+
+    return res.status(202).json({
+      ok: true,
+      jobId,
+      status: 'queued',
+      workerJob: WORKER_JOB_NAME,
+      executionName,
+      createdAt,
+    });
+  } catch (err) {
+    console.error('[POST /api/worker/run] Error:', err.message);
+    return res.status(err.statusCode || 500).json({
+      error: 'Failed to dispatch Python worker job',
+      detail: err.message,
+    });
+  }
+});
+
+/**
+ * GET /api/worker/jobs
+ * Lists the latest 25 Python worker jobs for the authenticated IAP user.
+ */
+app.get('/api/worker/jobs', async (req, res) => {
+  try {
+    const user = getIapUser(req);
+    const snapshot = await db
+      .collection(WORKER_JOBS_COL)
+      .where('owner', '==', user.email)
+      .orderBy('createdAt', 'desc')
+      .limit(25)
+      .get();
+
+    const jobs = snapshot.docs.map((doc) => {
+      const d = doc.data();
+      return {
+        jobId: d.jobId,
+        project: d.project,
+        title: d.title,
+        status: d.status,
+        exitCode: d.exitCode ?? null,
+        artifactCount: Array.isArray(d.artifacts) ? d.artifacts.length : 0,
+        createdAt: d.createdAt,
+        updatedAt: d.updatedAt || d.createdAt,
+      };
+    });
+
+    return res.json({ ok: true, jobs });
+  } catch (err) {
+    console.error('[GET /api/worker/jobs] Error:', err.message);
+    return res.status(500).json({
+      error: 'Failed to list worker jobs',
+      detail: err.message,
+    });
+  }
+});
+
+/**
+ * GET /api/worker/jobs/:jobId
+ * Returns full execution logs, exit code, and output artifacts for a Python worker job.
+ */
+app.get('/api/worker/jobs/:jobId', async (req, res) => {
+  try {
+    const user = getIapUser(req);
+    const { jobId } = req.params;
+    const snap = await db.collection(WORKER_JOBS_COL).doc(jobId).get();
+
+    if (!snap.exists) {
+      return res.status(404).json({ error: 'Worker job not found' });
+    }
+
+    const d = snap.data();
+    if (d.owner !== user.email) {
+      return res.status(403).json({ error: 'Forbidden' });
+    }
+
+    return res.json({
+      ok: true,
+      job: {
+        jobId: d.jobId,
+        project: d.project,
+        title: d.title,
+        status: d.status,
+        exitCode: d.exitCode ?? null,
+        stdout: d.stdout || '',
+        stderr: d.stderr || '',
+        artifacts: d.artifacts || [],
+        executionName: d.executionName || null,
+        createdAt: d.createdAt,
+        updatedAt: d.updatedAt || d.createdAt,
+      },
+    });
+  } catch (err) {
+    console.error('[GET /api/worker/jobs/:jobId] Error:', err.message);
+    return res.status(500).json({
+      error: 'Failed to fetch worker job',
       detail: err.message,
     });
   }
