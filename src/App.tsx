@@ -34,6 +34,8 @@ import { createFlightFromJob, FlightTelemetry, totalRouteDuration } from './util
 import { AboutModal } from './components/AboutModal';
 import { QuickGuideModal } from './components/QuickGuideModal';
 import { RepoExplorerModal } from './components/RepoExplorerModal';
+import { WarmMemoryModal } from './components/WarmMemoryModal';
+import { PythonWorkerModal } from './components/PythonWorkerModal';
 import { ArrowLeft, Lock, Package, RotateCcw } from 'lucide-react';
 
 type ProjectTab = 'BRIEF' | 'DISCUSSIONS' | 'REGISTER' | 'JOB_SHEET' | 'RESULTS';
@@ -50,6 +52,8 @@ export default function App() {
   const [showAbout, setShowAbout] = useState(false);
   const [showGuide, setShowGuide] = useState(false);
   const [showRepoExplorer, setShowRepoExplorer] = useState(false);
+  const [showWarmMemory, setShowWarmMemory] = useState(false);
+  const [showPythonWorker, setShowPythonWorker] = useState(false);
   const [showMudraAlert, setShowMudraAlert] = useState(false);
   const [browserOffline, setBrowserOffline] = useState(!navigator.onLine);
   const [flightModeSimulated, setFlightModeSimulated] = useState(false);
@@ -677,6 +681,8 @@ export default function App() {
         isLiveOpsOpen={showLiveOps}
         onOpenLiveOps={() => setShowLiveOps((v) => !v)}
         onOpenRepoExplorer={() => setShowRepoExplorer(true)}
+        onOpenWarmMemory={() => setShowWarmMemory(true)}
+        onOpenPythonWorker={() => setShowPythonWorker(true)}
         onToggleFlightMode={() => setFlightModeSimulated((v) => !v)}
         onSyncNow={handleSyncNow}
         onExportBackup={handleExportBackup}
@@ -1005,6 +1011,12 @@ export default function App() {
       {showGuide && <QuickGuideModal onClose={() => setShowGuide(false)} />}
       {showRepoExplorer && (
         <RepoExplorerModal onClose={() => setShowRepoExplorer(false)} />
+      )}
+      {showWarmMemory && (
+        <WarmMemoryModal onClose={() => setShowWarmMemory(false)} />
+      )}
+      {showPythonWorker && (
+        <PythonWorkerModal onClose={() => setShowPythonWorker(false)} />
       )}
     </div>
   );

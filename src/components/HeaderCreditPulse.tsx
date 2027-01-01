@@ -12,9 +12,11 @@ import {
   Upload,
   Radar,
   GitBranch,
+  Database,
+  Cpu,
 } from 'lucide-react';
 
-const PLATFORM_BADGE = 'v2.4.0 • STAGE 3C';
+const PLATFORM_BADGE = 'v2.5.0 • STAGE 3';
 
 interface HeaderCreditPulseProps {
   mudra: MudraState;
@@ -25,6 +27,8 @@ interface HeaderCreditPulseProps {
   isLiveOpsOpen: boolean;
   onOpenLiveOps: () => void;
   onOpenRepoExplorer: () => void;
+  onOpenWarmMemory: () => void;
+  onOpenPythonWorker: () => void;
   onToggleFlightMode: () => void;
   onSyncNow: () => void;
   onExportBackup: () => void;
@@ -44,6 +48,8 @@ export const HeaderCreditPulse: React.FC<HeaderCreditPulseProps> = ({
   isLiveOpsOpen,
   onOpenLiveOps,
   onOpenRepoExplorer,
+  onOpenWarmMemory,
+  onOpenPythonWorker,
   onToggleFlightMode,
   onSyncNow,
   onExportBackup,
@@ -110,6 +116,24 @@ export const HeaderCreditPulse: React.FC<HeaderCreditPulseProps> = ({
           >
             <GitBranch className="h-3.5 w-3.5 text-sage" />
             <span>Repo</span>
+          </button>
+
+          <button
+            onClick={onOpenWarmMemory}
+            className="inline-flex items-center gap-1.5 rounded border border-rudraksha/25 bg-shweta px-2.5 py-1.5 font-telemetry text-[10px] font-bold uppercase text-masi transition hover:border-sage hover:text-sage"
+            title="Open Warm Memory Vector Search (Firestore KNN)"
+          >
+            <Database className="h-3.5 w-3.5 text-sage" />
+            <span>Memory</span>
+          </button>
+
+          <button
+            onClick={onOpenPythonWorker}
+            className="inline-flex items-center gap-1.5 rounded border border-rudraksha/25 bg-shweta px-2.5 py-1.5 font-telemetry text-[10px] font-bold uppercase text-masi transition hover:border-sage hover:text-sage"
+            title="Open Cloud Run Python Worker Console"
+          >
+            <Cpu className="h-3.5 w-3.5 text-agni" />
+            <span>Worker</span>
           </button>
 
           <button
