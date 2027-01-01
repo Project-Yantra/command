@@ -61,12 +61,32 @@ export const NewProjectModal: React.FC<NewProjectModalProps> = ({
       memory: {
         VISION: tagline.trim() || `${name.trim()} built natively on Yantra OS.`,
         DECISIONS: zdrRequired
-          ? '- Enforce OpenRouter ZDR (zero data retention) on all B2B calls.'
-          : '- Personal Sutra Dhyan aesthetic and browser-first workflow.',
-        CONSTRAINTS: '- Stay in chat mode; let Command manage Warm Memory and Python Worker.',
-        OPEN_QUESTIONS: '- Define first deliverable in Discussions.',
+          ? '- Enforce OpenRouter ZDR (provider.zdr: true) on all API fallbacks.\n- Default to Safe Sequential repo lock.'
+          : '- Stay in chat mode; let Command manage Warm Memory and Python Worker.',
+        AGENTS_MD: 'Keep state Firestore-first, Warm Memory auto-indexed, and zero-CLI deployable.',
+        BRAND_RULES: zdrRequired
+          ? 'B2B airlocked identity (strict separation from personal Sutra branding).'
+          : 'Sutra Dhyan Two-Voice (EB Garamond + Space Mono) and Five Mineral Pigments.',
+        CHANGELOG: `- ${new Date().toISOString().slice(0, 10)}: Created project in Yantra Command v2.7.`,
       },
+      pendingPromotions: [],
+      retrofitBacklog: [],
       register: [],
+      activeJobSheet: {
+        title: `${name.trim()} — Initial Architecture & Scaffold`,
+        instructions: '',
+        acceptanceCriteria: '',
+        assignedRegisterIds: [],
+        attachedTiles: [
+          { tileId: 'yantra-memory', commentOverride: '' },
+          { tileId: 'yantra-ui', commentOverride: '' },
+        ],
+        urgency: 'ASYNC_ZERO_COST',
+        routeOverride: null,
+        agentOverride: null,
+        modelOverride: null,
+        bundleRetrofitTicketId: null,
+      },
     };
 
     if (resolvedRepo.includes('/')) {

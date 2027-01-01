@@ -91,10 +91,29 @@ export const RetrofitWizardModal: React.FC<RetrofitWizardModalProps> = ({
       memory: {
         VISION: `${name.trim()} onboarded into Yantra Command via non-breaking Phase A Retrofit.`,
         DECISIONS: `- Connected repo: ${resolvedRepo}.\n- Initial codebase scan indexed into Firestore Warm Memory.`,
-        CONSTRAINTS: '- Safe Sequential repo lock.',
-        OPEN_QUESTIONS: '- Start chatting in Discussions to plan next updates.',
+        AGENTS_MD: 'Use agent/* branches and thin adapters; preserve existing user keys and data.',
+        BRAND_RULES: zdrRequired
+          ? 'B2B airlocked identity (strict separation from personal Sutra branding).'
+          : 'Retain existing brand identity until explicitly updated via House-Style Pack.',
+        CHANGELOG: `- ${new Date().toISOString().slice(0, 10)}: Connected ${resolvedRepo} and indexed into Warm Memory.`,
       },
+      pendingPromotions: [],
+      retrofitBacklog: [],
       register: [],
+      activeJobSheet: {
+        title: `${name.trim()} — First Connected Task`,
+        instructions: '',
+        acceptanceCriteria: '',
+        assignedRegisterIds: [],
+        attachedTiles: [
+          { tileId: 'yantra-memory', commentOverride: '' },
+        ],
+        urgency: 'ASYNC_ZERO_COST',
+        routeOverride: null,
+        agentOverride: null,
+        modelOverride: null,
+        bundleRetrofitTicketId: null,
+      },
     };
     onCompleteRetrofit(newProject);
     onClose();
