@@ -82,7 +82,7 @@ export const WarmMemoryModal: React.FC<WarmMemoryModalProps> = ({ onClose }) => 
       );
       setImportRawText('');
       setImportFilename('');
-      refreshDocs();
+      loadDocs();
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : 'Import failed');
     } finally {

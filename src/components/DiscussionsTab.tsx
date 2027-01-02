@@ -8,7 +8,7 @@ import {
   ThreadLane,
 } from '../types/command';
 import { RamblerBar } from './RamblerBar';
-import { getWorkerJob, WorkerArtifact, WorkerJobDetail } from '../lib/workerBridge';
+import { getPythonWorkerJob, WorkerJobDetail } from '../lib/workerBridge';
 import {
   Plus,
   Paperclip,
@@ -46,7 +46,7 @@ const InlineWorkerJobCard: React.FC<{ jobId: string }> = ({ jobId }) => {
 
     const poll = async () => {
       try {
-        const res = await getWorkerJob(jobId);
+        const res = await getPythonWorkerJob(jobId);
         if (!active) return;
         setJob(res.job);
         if (res.job.status === 'queued' || res.job.status === 'running') {
@@ -64,16 +64,16 @@ const InlineWorkerJobCard: React.FC<{ jobId: string }> = ({ jobId }) => {
     };
   }, [jobId]);
 
-  const downloadArtifact = (art: WorkerArtifact) => {
+  const downloadArtifact = (art: WorkerJobDetail['artifacts'][number]) => {
     if (!art.base64) return;
     const bin = atob(art.base64);
     const bytes = new Uint8Array(bin.length);
     for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
-    const blob = new Blob([bytes], { type: art.mimeType || 'application/octet-stream' });
+    const blob = new Blob([bytes], { type: 'application/octet-stream' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = art.filename;
+    a.download = art.name;
     a.click();
     URL.revokeObjectURL(url);
   };
@@ -110,14 +110,14 @@ const InlineWorkerJobCard: React.FC<{ jobId: string }> = ({ jobId }) => {
         <div className="mt-1.5 flex flex-wrap gap-1.5">
           {artifacts.map((art, i) => (
             <button
-              key={`${art.filename}-${i}`}
+              key={`${art.name}-${i}`}
               type="button"
               disabled={!art.base64}
               onClick={() => downloadArtifact(art)}
               className="inline-flex items-center gap-1 rounded bg-masi px-2.5 py-1 text-[10px] font-bold text-shweta hover:bg-terracotta disabled:opacity-50"
             >
               <Download className="h-3 w-3" />
-              {art.filename} ({Math.max(1, Math.round(art.sizeBytes / 1024))} KB)
+              {art.name} ({Math.max(1, Math.round(art.sizeBytes / 1024))} KB)
             </button>
           ))}
         </div>
