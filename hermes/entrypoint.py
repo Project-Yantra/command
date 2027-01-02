@@ -1,6 +1,7 @@
 import json
 import os
 import sys
+import urllib.parse
 import urllib.request
 from datetime import datetime, timezone
 
@@ -9,18 +10,40 @@ MCP_TOKEN = os.environ.get("YANTRA_MCP_TOKEN", "").strip()
 TICKET_ID = os.environ.get("YANTRA_TICKET_ID", "").strip()
 RUN_ID = os.environ.get("YANTRA_HERMES_RUN_ID", "").strip()
 PROJECT_SLUG = os.environ.get("YANTRA_PROJECT", "general").strip()
+PROVIDER_BUCKET = os.environ.get("YANTRA_PROVIDER_BUCKET", "ultra").strip()
+
+
+def fetch_oidc_token(audience: str) -> str:
+    """Fetch a Google-signed OIDC ID token from the Cloud Run metadata server."""
+    if not audience:
+        return ""
+    meta_url = (
+        "http://metadata.google.internal/computeMetadata/v1/instance/"
+        f"service-accounts/default/identity?audience={urllib.parse.quote(audience, safe='')}"
+    )
+    try:
+        req = urllib.request.Request(meta_url, headers={"Metadata-Flavor": "Google"})
+        with urllib.request.urlopen(req, timeout=10) as resp:
+            return resp.read().decode("utf-8").strip()
+    except Exception as exc:
+        print(f"[Hermes Runner] Warning: could not fetch OIDC token from metadata server: {exc}")
+        return ""
 
 
 def mcp_call(tool_name: str, args: dict) -> dict:
     if not COMMAND_URL or not MCP_TOKEN:
         return {"ok": False, "error": "Missing YANTRA_COMMAND_URL or YANTRA_MCP_TOKEN"}
+    headers = {
+        "Content-Type": "application/json",
+        "X-Yantra-MCP-Token": MCP_TOKEN,
+    }
+    oidc_token = fetch_oidc_token(COMMAND_URL)
+    if oidc_token:
+        headers["Authorization"] = f"Bearer {oidc_token}"
     req = urllib.request.Request(
         f"{COMMAND_URL}/api/mcp/call",
         data=json.dumps({"tool": tool_name, "args": args}).encode("utf-8"),
-        headers={
-            "Content-Type": "application/json",
-            "X-Yantra-MCP-Token": MCP_TOKEN,
-        },
+        headers=headers,
         method="POST",
     )
     with urllib.request.urlopen(req, timeout=45) as resp:
@@ -44,7 +67,7 @@ def main():
             "runId": RUN_ID,
             "ticketId": TICKET_ID,
             "status": "completed",
-            "notes": f"Hermes sandbox verified MCP bridge ({len(mem.get('results', []))} memory hits). Ready for full agent loop.",
+            "notes": f"Hermes verified MCP bridge ({len(mem.get('results', []))} memory hits, bucket={PROVIDER_BUCKET}). Ready for full agent loop.",
         },
     )
     print(f"[Hermes Runner] Control-plane report: {json.dumps(report)}")

@@ -49,6 +49,7 @@ export interface FactoryTicket {
   constraints: string;
   verify: string;
   budget: string;
+  providerBucket?: 'ultra' | 'openrouter';
   status: 'queued' | 'running' | 'passed' | 'parked';
   createdAt: string;
 }
@@ -209,6 +210,7 @@ export function createFactoryTicket(params: {
   constraints: string;
   verify: string;
   budget: string;
+  providerBucket?: 'ultra' | 'openrouter';
 }): Promise<{ ok: boolean; ticket: FactoryTicket }> {
   return controlFetch('/api/factory/tickets', {
     method: 'POST',
@@ -269,6 +271,7 @@ export function triggerCloudDeploy(params: {
   branch?: string;
   autoHeal?: boolean;
   retryAttempt?: number;
+  pruneOldImages?: boolean;
 }): Promise<{
   ok: boolean;
   deploy: CloudDeployRecord;

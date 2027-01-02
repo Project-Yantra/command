@@ -75,6 +75,8 @@ export const AgentsModal: React.FC<AgentsModalProps> = ({
   const [tConstraints, setTConstraints] = useState('Do not touch main branch or production secrets.');
   const [tVerify, setTVerify] = useState('npm run build');
   const [tBudget, setTBudget] = useState('30 min, 3 tries, max 500 lines');
+  const [tBucket, setTBucket] = useState<'ultra' | 'openrouter'>('ultra');
+  const [pruneOldImages, setPruneOldImages] = useState(true);
   const [savingTicket, setSavingTicket] = useState(false);
 
   // Runs & Morning Report
@@ -167,6 +169,7 @@ export const AgentsModal: React.FC<AgentsModalProps> = ({
         constraints: tConstraints.trim(),
         verify: tVerify.trim(),
         budget: tBudget.trim(),
+        providerBucket: tBucket,
       });
       setTTitle('');
       setTOutcome('');
@@ -219,6 +222,7 @@ export const AgentsModal: React.FC<AgentsModalProps> = ({
         target,
         branch: 'main',
         autoHeal: autoHealEnabled,
+        pruneOldImages,
       });
       setNotice(res.notice || `Cloud Build started (${res.deploy.buildId}) for ${target}.`);
       const dRes = await listCloudDeploys();
@@ -505,44 +509,73 @@ export const AgentsModal: React.FC<AgentsModalProps> = ({
                   New 4-Field Ticket
                 </div>
                 <div className="grid gap-2 sm:grid-cols-2">
-                  <input
-                    value={tProject}
-                    onChange={(e) => setTProject(e.target.value)}
-                    placeholder="Project slug (e.g., sutra-intranet)"
-                    className="rounded border border-rudraksha/25 bg-shweta px-2.5 py-1.5 text-xs text-masi"
-                  />
-                  <input
-                    value={tTitle}
-                    onChange={(e) => setTTitle(e.target.value)}
-                    placeholder="Ticket title (e.g., Generate CMS skeleton)"
-                    className="rounded border border-rudraksha/25 bg-shweta px-2.5 py-1.5 text-xs text-masi"
-                  />
+                  <label className="block space-y-1">
+                    <span className="block font-telemetry text-[10px] font-bold uppercase tracking-wider text-rudraksha">Project Slug</span>
+                    <input
+                      value={tProject}
+                      onChange={(e) => setTProject(e.target.value)}
+                      placeholder="e.g., sutra-intranet"
+                      className="w-full rounded border border-rudraksha/25 bg-shweta px-2.5 py-1.5 text-xs text-masi"
+                    />
+                  </label>
+                  <label className="block space-y-1">
+                    <span className="block font-telemetry text-[10px] font-bold uppercase tracking-wider text-rudraksha">Ticket Title</span>
+                    <input
+                      value={tTitle}
+                      onChange={(e) => setTTitle(e.target.value)}
+                      placeholder="e.g., Generate CMS skeleton"
+                      className="w-full rounded border border-rudraksha/25 bg-shweta px-2.5 py-1.5 text-xs text-masi"
+                    />
+                  </label>
                 </div>
-                <input
-                  value={tOutcome}
-                  onChange={(e) => setTOutcome(e.target.value)}
-                  placeholder="1. OUTCOME (exact target state, not an activity)"
-                  className="w-full rounded border border-rudraksha/25 bg-shweta px-2.5 py-1.5 text-xs text-masi"
-                />
-                <input
-                  value={tConstraints}
-                  onChange={(e) => setTConstraints(e.target.value)}
-                  placeholder="2. CONSTRAINTS (forbidden paths & rules)"
-                  className="w-full rounded border border-rudraksha/25 bg-shweta px-2.5 py-1.5 text-xs text-masi"
-                />
-                <div className="grid gap-2 sm:grid-cols-2">
+                <label className="block space-y-1">
+                  <span className="block font-telemetry text-[10px] font-bold uppercase tracking-wider text-rudraksha">1. Outcome (Exact Target State)</span>
                   <input
-                    value={tVerify}
-                    onChange={(e) => setTVerify(e.target.value)}
-                    placeholder="3. VERIFY (deterministic exit 0 command)"
-                    className="rounded border border-rudraksha/25 bg-shweta px-2.5 py-1.5 font-telemetry text-xs text-masi"
+                    value={tOutcome}
+                    onChange={(e) => setTOutcome(e.target.value)}
+                    placeholder="Exact target state, not an activity"
+                    className="w-full rounded border border-rudraksha/25 bg-shweta px-2.5 py-1.5 text-xs text-masi"
                   />
+                </label>
+                <label className="block space-y-1">
+                  <span className="block font-telemetry text-[10px] font-bold uppercase tracking-wider text-rudraksha">2. Constraints (Guardrails &amp; Forbidden Paths)</span>
                   <input
-                    value={tBudget}
-                    onChange={(e) => setTBudget(e.target.value)}
-                    placeholder="4. BUDGET (time, tries, max diff lines)"
-                    className="rounded border border-rudraksha/25 bg-shweta px-2.5 py-1.5 font-telemetry text-xs text-masi"
+                    value={tConstraints}
+                    onChange={(e) => setTConstraints(e.target.value)}
+                    placeholder="Forbidden paths & rules"
+                    className="w-full rounded border border-rudraksha/25 bg-shweta px-2.5 py-1.5 text-xs text-masi"
                   />
+                </label>
+                <div className="grid gap-2 sm:grid-cols-3">
+                  <label className="block space-y-1">
+                    <span className="block font-telemetry text-[10px] font-bold uppercase tracking-wider text-rudraksha">3. Verify (Exit 0 Check)</span>
+                    <input
+                      value={tVerify}
+                      onChange={(e) => setTVerify(e.target.value)}
+                      placeholder="npm run build"
+                      className="w-full rounded border border-rudraksha/25 bg-shweta px-2.5 py-1.5 font-telemetry text-xs text-masi"
+                    />
+                  </label>
+                  <label className="block space-y-1">
+                    <span className="block font-telemetry text-[10px] font-bold uppercase tracking-wider text-rudraksha">4. Budget (Time / Tries / Diff)</span>
+                    <input
+                      value={tBudget}
+                      onChange={(e) => setTBudget(e.target.value)}
+                      placeholder="30 min, 3 tries, max 500 lines"
+                      className="w-full rounded border border-rudraksha/25 bg-shweta px-2.5 py-1.5 font-telemetry text-xs text-masi"
+                    />
+                  </label>
+                  <label className="block space-y-1">
+                    <span className="block font-telemetry text-[10px] font-bold uppercase tracking-wider text-rudraksha">Intelligence Bucket (Zero-Key)</span>
+                    <select
+                      value={tBucket}
+                      onChange={(e) => setTBucket(e.target.value as 'ultra' | 'openrouter')}
+                      className="w-full rounded border border-rudraksha/25 bg-shweta px-2.5 py-1.5 font-telemetry text-xs text-masi"
+                    >
+                      <option value="ultra">Ultra Bucket (Gemini $40/mo)</option>
+                      <option value="openrouter">OpenRouter (Proxy)</option>
+                    </select>
+                  </label>
                 </div>
                 <button
                   type="submit"
@@ -791,6 +824,16 @@ export const AgentsModal: React.FC<AgentsModalProps> = ({
                   />
                   <span>
                     <strong>Autonomous Self-Heal</strong> (Night / Offline mode — OFF by default; auto-commits fix to <code>agent/*</code> &amp; retries up to 3x)
+                  </span>
+                </label>
+                <label className="mt-2 flex cursor-pointer items-center gap-2 rounded border border-rudraksha/20 bg-shweta px-2.5 py-1.5 font-telemetry text-[11px] text-masi">
+                  <input
+                    type="checkbox"
+                    checked={pruneOldImages}
+                    onChange={(e) => setPruneOldImages(e.target.checked)}
+                  />
+                  <span>
+                    <strong>Auto-Prune Artifact Registry</strong> (ON by default — deletes old container images after deploy, keeping last 2 to stay under 0.5 GB free tier)
                   </span>
                 </label>
               </div>

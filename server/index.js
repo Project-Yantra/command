@@ -12,7 +12,7 @@ const DIST_DIR = path.resolve(__dirname, '..', 'dist');
 
 const app = express();
 const PORT = parseInt(process.env.PORT || '8080', 10);
-const APP_VERSION = '3.2.2';
+const APP_VERSION = '3.3.0';
 const DEFAULT_HARNESS = 'antigravity';
 const ALLOWED_STATUSES = new Set(['queued', 'running', 'completed', 'failed']);
 
@@ -2444,7 +2444,7 @@ app.get('/api/factory/tickets', async (req, res) => {
 app.post('/api/factory/tickets', async (req, res) => {
   try {
     const user = getIapUser(req);
-    const { project = 'general', title = '', outcome = '', constraints = '', verify = '', budget = '' } = req.body || {};
+    const { project = 'general', title = '', outcome = '', constraints = '', verify = '', budget = '', providerBucket = 'ultra' } = req.body || {};
     const missing = [];
     if (!String(title).trim()) missing.push('title');
     if (!String(outcome).trim()) missing.push('outcome');
@@ -2466,6 +2466,7 @@ app.post('/api/factory/tickets', async (req, res) => {
       constraints: String(constraints).trim(),
       verify: String(verify).trim(),
       budget: String(budget).trim(),
+      providerBucket: providerBucket === 'openrouter' ? 'openrouter' : 'ultra',
       status: 'queued',
       createdAt: new Date().toISOString(),
     };
@@ -2542,7 +2543,7 @@ Reply strictly starting with PASS or FAIL on line 1, followed by at most 5 conci
 // Stage 5B (v3.0.0): MCP Tool Bridge, Sandboxed Hermes Runner & Morning Report
 // ============================================================================
 
-async function triggerHermesCloudRunJob(runId, ticketId, projectSlug) {
+async function triggerHermesCloudRunJob(runId, ticketId, projectSlug, providerBucket = 'ultra') {
   const projectId = await resolveGcpProjectId();
   if (!projectId) {
     return { ok: false, executionName: null, notice: 'GCP_PROJECT_ID not resolved; run recorded in Firestore.' };
@@ -2564,6 +2565,7 @@ async function triggerHermesCloudRunJob(runId, ticketId, projectSlug) {
               { name: 'YANTRA_HERMES_RUN_ID', value: runId },
               { name: 'YANTRA_TICKET_ID', value: ticketId },
               { name: 'YANTRA_PROJECT', value: projectSlug },
+              { name: 'YANTRA_PROVIDER_BUCKET', value: providerBucket || 'ultra' },
             ],
           },
         ],
@@ -2606,6 +2608,7 @@ app.get('/api/mcp/tools', (req, res) => {
       { name: 'save_warm_memory', description: 'Persist locked decisions/canons into Firestore Warm Memory' },
       { name: 'commit_to_agent_branch', description: 'Commit file to agent/* or night/* branch (secret-scanned, main hard-denied)' },
       { name: 'report_ticket_status', description: 'Update Hermes run status and NOTES.md parking summary' },
+      { name: 'llm_complete', description: 'Brokered LLM completion via Ultra Bucket (Gemini) or OpenRouter (zero raw keys in Hermes)' },
     ],
   });
 });
@@ -2647,6 +2650,47 @@ app.post('/api/mcp/call', async (req, res) => {
         message: args.message,
       });
       return res.json(result);
+    }
+
+    if (tool === 'llm_complete') {
+      const bucket = args.bucket === 'openrouter' ? 'openrouter' : 'ultra';
+      const prompt = String(args.prompt || '').trim();
+      if (!prompt) return res.status(400).json({ ok: false, error: 'Missing prompt for llm_complete' });
+      if (bucket === 'openrouter') {
+        if (!OPENROUTER_API_KEY) return res.status(503).json({ ok: false, error: 'OPENROUTER_API_KEY not configured on Command.' });
+        const model = String(args.model || 'google/gemini-2.5-flash').trim();
+        const orRes = await fetch('https://openrouter.ai/api/v1/chat/completions', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${OPENROUTER_API_KEY}`,
+            'HTTP-Referer': 'https://yantra-command.local',
+            'X-Title': 'Yantra Command MCP Bridge',
+          },
+          body: JSON.stringify({ model, messages: [{ role: 'user', content: prompt }] }),
+        });
+        const orData = await orRes.json();
+        if (!orRes.ok) return res.status(502).json({ ok: false, error: orData?.error?.message || `OpenRouter HTTP ${orRes.status}` });
+        const text = orData?.choices?.[0]?.message?.content || '';
+        await logAuditEvent(auth.email, 'MCP_LLM_OPENROUTER', 'ALLOWED', `${model} (${text.length} chars)`);
+        return res.json({ ok: true, bucket: 'openrouter', model, text });
+      } else {
+        if (!GEMINI_API_KEY) return res.status(503).json({ ok: false, error: 'GEMINI_API_KEY not configured on Command.' });
+        const model = String(args.model || GEMINI_MODEL).trim();
+        const gRes = await fetch(
+          `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(GEMINI_API_KEY)}`,
+          {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ contents: [{ role: 'user', parts: [{ text: prompt }] }] }),
+          }
+        );
+        const gData = await gRes.json();
+        if (!gRes.ok) return res.status(502).json({ ok: false, error: gData?.error?.message || `Gemini HTTP ${gRes.status}` });
+        const text = gData?.candidates?.[0]?.content?.parts?.map((p) => p.text || '').join('') || '';
+        await logAuditEvent(auth.email, 'MCP_LLM_ULTRA', 'ALLOWED', `${model} (${text.length} chars)`);
+        return res.json({ ok: true, bucket: 'ultra', model, text });
+      }
     }
 
     if (tool === 'report_ticket_status') {
@@ -2704,7 +2748,7 @@ app.post('/api/hermes/run', async (req, res) => {
 
     const runId = `hrm_${Date.now().toString().slice(-6)}`;
     const now = new Date().toISOString();
-    const trigger = await triggerHermesCloudRunJob(runId, ticketId, ticket.project || 'general');
+    const trigger = await triggerHermesCloudRunJob(runId, ticketId, ticket.project || 'general', ticket.providerBucket || 'ultra');
 
     const runDoc = {
       runId,
@@ -2831,6 +2875,7 @@ app.post('/api/deploy/trigger', async (req, res) => {
 
     const target = String(req.body?.target || 'command').trim();
     const branch = sanitizeRepoSlug(req.body?.branch, GITHUB_DEFAULT_BRANCH);
+    const pruneOldImages = req.body?.pruneOldImages !== false;
     if (!['command', 'hermes', 'python-worker'].includes(target)) {
       return res.status(400).json({ error: 'Invalid deploy target. Expected command, hermes, or python-worker.' });
     }
@@ -2887,6 +2932,10 @@ app.post('/api/deploy/trigger', async (req, res) => {
             '-c',
             [
               `COMMAND_URL=$$(gcloud run services describe yantra-command --region ${CLOUD_RUN_REGION} --format='value(status.url)')`,
+              `PROJECT_NUM=$$(gcloud projects describe ${projectId} --format='value(projectNumber)')`,
+              `COMPUTE_SA="$${PROJECT_NUM}-compute@developer.gserviceaccount.com"`,
+              `gcloud run services add-iam-policy-binding yantra-command --region ${CLOUD_RUN_REGION} --member="serviceAccount:$$COMPUTE_SA" --role="roles/run.invoker" --quiet || true`,
+              `gcloud beta iap web add-iam-policy-binding --resource-type=cloud-run --service=yantra-command --region=${CLOUD_RUN_REGION} --member="serviceAccount:$$COMPUTE_SA" --role="roles/iap.httpsResourceAccessor" --condition=None --quiet || true`,
               `gcloud run services update yantra-command --region ${CLOUD_RUN_REGION} --update-env-vars YANTRA_MCP_TOKEN="${mcpToken}" --quiet`,
               `gcloud run jobs deploy ${HERMES_JOB_NAME} --source /workspace/repo/hermes --region ${CLOUD_RUN_REGION} --memory 2Gi --task-timeout 3600 --set-env-vars YANTRA_COMMAND_URL="$$COMMAND_URL",YANTRA_MCP_TOKEN="${mcpToken}" --quiet`,
             ].join(' && '),
@@ -2911,6 +2960,22 @@ app.post('/api/deploy/trigger', async (req, res) => {
         },
       ];
       notice = `Triggered Cloud Build: redeploying ${WORKER_JOB_NAME} Cloud Run Job.`;
+    }
+
+    if (pruneOldImages) {
+      const imagePkg = target === 'command' ? 'yantra-command' : target === 'hermes' ? HERMES_JOB_NAME : WORKER_JOB_NAME;
+      const imagePath = `${CLOUD_RUN_REGION}-docker.pkg.dev/${projectId}/cloud-run-source-deploy/${imagePkg}`;
+      steps.push({
+        name: 'gcr.io/google.com/cloudsdktool/cloud-sdk:slim',
+        entrypoint: 'bash',
+        args: [
+          '-c',
+          `echo "Checking Artifact Registry (${imagePkg}) for old images to keep under 0.5 GB free tier..." && ` +
+          `OLD_DIGESTS=$$(gcloud artifacts docker images list "${imagePath}" --include-tags --sort-by=~UPDATE_TIME --format="value(version)" 2>/dev/null | tail -n +3) && ` +
+          `for d in $$OLD_DIGESTS; do gcloud artifacts docker images delete "${imagePath}@$$d" --delete-tags --quiet || true; done; true`,
+        ],
+      });
+      notice += ' (Auto-pruning old Artifact Registry images, keeping last 2.)';
     }
 
     const cbUrl = `https://cloudbuild.googleapis.com/v1/projects/${encodeURIComponent(projectId)}/builds`;
