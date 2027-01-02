@@ -111,3 +111,25 @@ export function deleteWarmMemoryDoc(docId: string): Promise<{ ok: boolean; delet
     method: 'DELETE',
   });
 }
+
+export function importChatbotMemory(params: {
+  project: string;
+  sourceFormat: 'gemini' | 'claude' | 'chatgpt' | 'markdown';
+  filename: string;
+  rawText: string;
+  distillWithAi?: boolean;
+}): Promise<{
+  ok: boolean;
+  project: string;
+  sourceFormat: string;
+  conversationsParsed: number;
+  chunksIndexed: number;
+  distilled: boolean;
+  summaryPreview: string;
+}> {
+  return memoryFetch('/api/memory/import', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(params),
+  });
+}

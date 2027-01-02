@@ -16,7 +16,7 @@ import {
   Cpu,
 } from 'lucide-react';
 
-const PLATFORM_BADGE = 'v2.7.0 • STAGE 4';
+const PLATFORM_BADGE = 'v2.8.0 • STAGE 4';
 
 interface HeaderCreditPulseProps {
   mudra: MudraState;

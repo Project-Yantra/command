@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import {
   deleteWarmMemoryDoc,
+  importChatbotMemory,
   indexWarmMemory,
   listWarmMemoryDocs,
   searchWarmMemory,
@@ -21,7 +22,7 @@ interface WarmMemoryModalProps {
   onClose: () => void;
 }
 
-type MemoryTab = 'SEARCH' | 'INDEX' | 'DOCS';
+type MemoryTab = 'SEARCH' | 'INDEX' | 'IMPORT' | 'DOCS';
 
 export const WarmMemoryModal: React.FC<WarmMemoryModalProps> = ({ onClose }) => {
   const [tab, setTab] = useState<MemoryTab>('SEARCH');
@@ -35,6 +36,59 @@ export const WarmMemoryModal: React.FC<WarmMemoryModalProps> = ({ onClose }) => 
   const [embeddingMode, setEmbeddingMode] = useState<string | null>(null);
   const [indexNotice, setIndexNotice] = useState<string | null>(null);
   const [hits, setHits] = useState<WarmMemoryHit[]>([]);
+
+  // Import Chatbot Memory state (v2.8.0)
+  const [importProject, setImportProject] = useState('sutra-intranet');
+  const [importFormat, setImportFormat] = useState<'gemini' | 'claude' | 'chatgpt' | 'markdown'>('gemini');
+  const [importFilename, setImportFilename] = useState('');
+  const [importRawText, setImportRawText] = useState('');
+  const [importDistill, setImportDistill] = useState(true);
+  const [importing, setImporting] = useState(false);
+  const [importResult, setImportResult] = useState<string | null>(null);
+
+  const handleImportFile = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setImportFilename(file.name);
+    if (file.name.toLowerCase().endsWith('.md') || file.name.toLowerCase().endsWith('.txt')) {
+      setImportFormat('markdown');
+    }
+    const reader = new FileReader();
+    reader.onload = () => {
+      setImportRawText(String(reader.result || '').slice(0, 1500000));
+    };
+    reader.readAsText(file);
+  };
+
+  const handleRunImport = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!importRawText.trim()) {
+      setError('Upload a Gemini Takeout JSON, Claude conversations.json, or paste a transcript first.');
+      return;
+    }
+    setImporting(true);
+    setError(null);
+    setImportResult(null);
+    try {
+      const res = await importChatbotMemory({
+        project: importProject.trim() || 'general',
+        sourceFormat: importFormat,
+        filename: importFilename || `${importFormat}-export`,
+        rawText: importRawText,
+        distillWithAi: importDistill,
+      });
+      setImportResult(
+        `Imported ${res.conversationsParsed} conversation(s) → indexed ${res.chunksIndexed} distilled chunk(s) into "${res.project}".`
+      );
+      setImportRawText('');
+      setImportFilename('');
+      refreshDocs();
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : 'Import failed');
+    } finally {
+      setImporting(false);
+    }
+  };
 
   // Index state
   const [title, setTitle] = useState('');
@@ -358,6 +412,77 @@ export const WarmMemoryModal: React.FC<WarmMemoryModalProps> = ({ onClose }) => 
                   <PlusCircle className="h-3.5 w-3.5" />
                 )}
                 Index into Warm Memory
+              </button>
+            </form>
+          )}
+
+          {tab === 'IMPORT' && (
+            <form onSubmit={handleRunImport} className="space-y-3">
+              <div className="rounded border border-sage/30 bg-sage/5 p-3 text-xs text-masi">
+                <p className="font-bold">Cross-Chatbot Memory Importer (v2.8.0)</p>
+                <p className="mt-1 text-rudraksha">
+                  Import Gemini Takeout (<code>My Activity → Gemini Apps → JSON</code>), Claude (<code>conversations.json</code>), ChatGPT exports, or Markdown transcripts. Command strips casual chatter and indexes locked decisions &amp; canons into Firestore Warm Memory.
+                </p>
+              </div>
+              <div className="grid gap-3 sm:grid-cols-2">
+                <label className="block text-xs">
+                  <span className="font-telemetry uppercase text-rudraksha">Source Format</span>
+                  <select
+                    value={importFormat}
+                    onChange={(e) => setImportFormat(e.target.value as 'gemini' | 'claude' | 'chatgpt' | 'markdown')}
+                    className="mt-1 w-full rounded border border-rudraksha/25 bg-shweta px-2.5 py-1.5 text-sm text-masi"
+                  >
+                    <option value="gemini">Gemini Takeout JSON</option>
+                    <option value="claude">Claude conversations.json</option>
+                    <option value="chatgpt">ChatGPT conversations.json</option>
+                    <option value="markdown">Markdown / Plain Text</option>
+                  </select>
+                </label>
+                <label className="block text-xs">
+                  <span className="font-telemetry uppercase text-rudraksha">Target Project Slug</span>
+                  <input
+                    value={importProject}
+                    onChange={(e) => setImportProject(e.target.value)}
+                    placeholder="e.g., sutra-intranet, sanchaya"
+                    className="mt-1 w-full rounded border border-rudraksha/25 bg-shweta px-2.5 py-1.5 text-sm text-masi"
+                  />
+                </label>
+              </div>
+              <div className="flex flex-wrap items-center gap-3">
+                <input
+                  type="file"
+                  accept=".json,.md,.txt"
+                  onChange={handleImportFile}
+                  className="text-xs text-masi"
+                />
+                <label className="inline-flex items-center gap-1.5 text-xs text-masi">
+                  <input
+                    type="checkbox"
+                    checked={importDistill}
+                    onChange={(e) => setImportDistill(e.target.checked)}
+                  />
+                  Distill decisions &amp; canons with Gemini before indexing
+                </label>
+              </div>
+              <textarea
+                rows={5}
+                value={importRawText}
+                onChange={(e) => setImportRawText(e.target.value)}
+                placeholder="Or paste raw transcript / JSON snippet here..."
+                className="w-full rounded border border-rudraksha/25 bg-shweta p-2.5 font-telemetry text-xs text-masi"
+              />
+              {importResult && (
+                <div className="rounded border border-sage/40 bg-sage/10 px-3 py-2 font-telemetry text-xs text-sage">
+                  {importResult}
+                </div>
+              )}
+              <button
+                type="submit"
+                disabled={importing}
+                className="inline-flex items-center gap-1.5 rounded bg-masi px-4 py-2 font-telemetry text-xs font-bold uppercase text-shweta hover:bg-terracotta disabled:opacity-50"
+              >
+                {importing ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <PlusCircle className="h-3.5 w-3.5" />}
+                {importing ? 'Distilling & Indexing...' : 'Distill & Index Into Warm Memory'}
               </button>
             </form>
           )}

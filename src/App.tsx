@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import {
   ChatAttachment,
+  ChatModelOption,
   CommandWorkspaceState,
   DiscussionThread,
   JobSheetDraft,
@@ -34,7 +35,7 @@ import { createFlightFromJob, FlightTelemetry, totalRouteDuration } from './util
 import { AboutModal } from './components/AboutModal';
 import { QuickGuideModal } from './components/QuickGuideModal';
 import { RepoExplorerModal } from './components/RepoExplorerModal';
-import { sendOrchestratedChat } from './lib/chatOrchestratorBridge';
+import { fetchAvailableModels, streamOrchestratedChat } from './lib/chatOrchestratorBridge';
 import { WarmMemoryModal } from './components/WarmMemoryModal';
 import { PythonWorkerModal } from './components/PythonWorkerModal';
 import { ArrowLeft, Lock, Package, RotateCcw } from 'lucide-react';
@@ -47,6 +48,24 @@ export default function App() {
   const [activeProjectId, setActiveProjectId] = useState<string | null>(null);
   const [activeTab, setActiveTab] = useState<ProjectTab>('BRIEF');
   const [activeThreadId, setActiveThreadId] = useState<string | null>(null);
+  const [availableModels, setAvailableModels] = useState<ChatModelOption[]>([
+    { id: 'gemini-3.8-flash', label: 'Gemini 3.8 Flash (Fast)', provider: 'google', tier: 'fast', configured: true, zdrSupported: false },
+    { id: 'gemini-4-neon', label: 'Gemini 4 Neon (Deep)', provider: 'google', tier: 'deep', configured: true, zdrSupported: false },
+  ]);
+  const [selectedModelId, setSelectedModelId] = useState<string>('gemini-3.8-flash');
+
+  useEffect(() => {
+    fetchAvailableModels()
+      .then((res) => {
+        if (res.ok && res.models.length > 0) {
+          setAvailableModels(res.models);
+          if (res.defaultModel) setSelectedModelId(res.defaultModel);
+        }
+      })
+      .catch(() => {
+        // Offline or unconfigured fallback
+      });
+  }, []);
   const [sdkDrawerOpen, setSdkDrawerOpen] = useState(false);
   const [showRetrofit, setShowRetrofit] = useState(false);
   const [showNewProject, setShowNewProject] = useState(false);
@@ -627,14 +646,38 @@ export default function App() {
 
     if (isOffline) return;
 
+    const chosenModel = availableModels.find((m) => m.id === selectedModelId);
+
     try {
-      const res = await sendOrchestratedChat({
-        projectSlug: activeProject?.slug || 'general',
-        projectName: activeProject?.name || 'Yantra Command',
-        threadTitle: targetThread?.title || 'General Thread',
-        message: userText,
-        history: historySnapshot,
-      });
+      const res = await streamOrchestratedChat(
+        {
+          projectSlug: activeProject?.slug || 'general',
+          projectName: activeProject?.name || 'Yantra Command',
+          threadTitle: targetThread?.title || 'General Thread',
+          message: userText,
+          history: historySnapshot,
+          model: selectedModelId,
+          provider: chosenModel?.provider || 'google',
+          zdrRequired: activeProject?.zdrRequired || false,
+          githubRepo: activeProject?.githubRepo || '',
+          attachments,
+        },
+        (partialText) => {
+          setState((prev) => ({
+            ...prev,
+            discussions: prev.discussions.map((d) =>
+              d.id === threadId
+                ? {
+                    ...d,
+                    messages: d.messages.map((m) =>
+                      m.id === replyMsgId ? { ...m, text: partialText } : m
+                    ),
+                  }
+                : d
+            ),
+          }));
+        }
+      );
 
       const metaParts: string[] = [];
       if (res.memoryHitsCount > 0) metaParts.push(`Recalled ${res.memoryHitsCount} memory chunk(s)`);
@@ -648,7 +691,14 @@ export default function App() {
             ? {
                 ...d,
                 messages: d.messages.map((m) =>
-                  m.id === replyMsgId ? { ...m, text: `${res.reply}${footer}` } : m
+                  m.id === replyMsgId
+                    ? {
+                        ...m,
+                        text: `${res.reply}${footer}`,
+                        workerJobIds: res.workerJobIds || [],
+                        modelUsed: res.model || selectedModelId,
+                      }
+                    : m
                 ),
               }
             : d
@@ -1046,6 +1096,9 @@ export default function App() {
                 project={activeProject}
                 discussions={projectDiscussions}
                 activeThreadId={activeThreadId}
+                availableModels={availableModels}
+                selectedModelId={selectedModelId}
+                onSelectModel={setSelectedModelId}
                 onSelectThread={setActiveThreadId}
                 onCreateThread={handleCreateThread}
                 onSendMessage={handleSendMessage}

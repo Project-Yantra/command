@@ -58,6 +58,16 @@ export interface ChatAttachment {
   type: string;
   sizeLabel: string;
   dataUrl?: string;
+  textContent?: string;
+}
+
+export interface ChatModelOption {
+  id: string;
+  label: string;
+  provider: 'google' | 'openrouter';
+  tier: 'fast' | 'deep' | 'frontier' | 'open-weight';
+  configured: boolean;
+  zdrSupported: boolean;
 }
 
 export interface ThreadMessage {
@@ -65,6 +75,8 @@ export interface ThreadMessage {
   sender: 'USER' | 'COMMAND';
   text: string;
   attachments?: ChatAttachment[];
+  workerJobIds?: string[];
+  modelUsed?: string;
   createdAt: string;
 }
 

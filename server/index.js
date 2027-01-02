@@ -11,7 +11,7 @@ const DIST_DIR = path.resolve(__dirname, '..', 'dist');
 
 const app = express();
 const PORT = parseInt(process.env.PORT || '8080', 10);
-const APP_VERSION = '2.7.0';
+const APP_VERSION = '2.8.0';
 const DEFAULT_HARNESS = 'antigravity';
 const ALLOWED_STATUSES = new Set(['queued', 'running', 'completed', 'failed']);
 
@@ -38,6 +38,7 @@ const WARM_MEMORY_COL = 'yantra_command_warm_memory';
 const WARM_MEMORY_DIM = 768;
 const GEMINI_API_KEY = (process.env.GEMINI_API_KEY || '').trim();
 const GEMINI_MODEL = (process.env.GEMINI_MODEL || 'gemini-3.8-flash').trim();
+const OPENROUTER_API_KEY = (process.env.OPENROUTER_API_KEY || '').trim();
 
 
 
@@ -1527,6 +1528,22 @@ const CHAT_TOOLS = [
           required: ['title', 'script'],
         },
       },
+      {
+        name: 'commit_to_branch',
+        description:
+          'Commit a file to an agent/* or night/* working branch on GitHub (never pushes directly to main). Use when the user asks to save or update code/docs in their connected GitHub repository.',
+        parameters: {
+          type: 'OBJECT',
+          properties: {
+            repo: { type: 'STRING', description: 'owner/repo (e.g., Project-Sutra/sanchaya)' },
+            branch: { type: 'STRING', description: 'Working branch starting with agent/ or night/' },
+            path: { type: 'STRING', description: 'File path in repo (e.g., docs/spec.md)' },
+            content: { type: 'STRING', description: 'Full UTF-8 file content' },
+            message: { type: 'STRING', description: 'Short commit message' },
+          },
+          required: ['repo', 'branch', 'path', 'content', 'message'],
+        },
+      },
     ],
   },
 ];
@@ -1719,6 +1736,470 @@ app.use(
 );
 
 // SPA fallback for client-side routes
+
+// ============================================================================
+// Stage 4 v2.8.0: Multi-Provider Models, Branch Commits, SSE Stream & Importer
+// ============================================================================
+
+const MODEL_CATALOG = [
+  { id: 'gemini-3.8-flash', label: 'Gemini 3.8 Flash (Fast Default)', provider: 'google', tier: 'fast', zdrSupported: false },
+  { id: 'gemini-4-neon', label: 'Gemini 4 Neon (Deep Ideation)', provider: 'google', tier: 'deep', zdrSupported: false },
+  { id: 'gemini-4-carbon', label: 'Gemini 4 Carbon (Heavy Reasoning)', provider: 'google', tier: 'deep', zdrSupported: false },
+  { id: 'anthropic/claude-opus-5.5', label: 'Claude Opus 5.5 (Frontier • OpenRouter)', provider: 'openrouter', tier: 'frontier', zdrSupported: true },
+  { id: 'moonshotai/kimi-k3.1-pro', label: 'Kimi K3.1 Pro (Open-Weight • OpenRouter)', provider: 'openrouter', tier: 'open-weight', zdrSupported: true },
+  { id: 'mistralai/mistral-5-flash', label: 'Mistral 5 Flash (Open-Weight • OpenRouter)', provider: 'openrouter', tier: 'open-weight', zdrSupported: true },
+  { id: 'deepseek/deepseek-v4.1-flash', label: 'DeepSeek V4.1 Flash (Open-Weight • OpenRouter)', provider: 'openrouter', tier: 'open-weight', zdrSupported: true },
+];
+
+app.get('/api/models', (_req, res) => {
+  const models = MODEL_CATALOG.map((m) => ({
+    ...m,
+    configured: m.provider === 'google' ? Boolean(GEMINI_API_KEY) : Boolean(OPENROUTER_API_KEY),
+  }));
+  res.json({
+    ok: true,
+    defaultModel: GEMINI_MODEL,
+    googleConfigured: Boolean(GEMINI_API_KEY),
+    openrouterConfigured: Boolean(OPENROUTER_API_KEY),
+    models,
+  });
+});
+
+async function commitFileToAgentBranch({ repo, branch, path: filePath, content, message }) {
+  const token = (process.env.GITHUB_TOKEN || '').trim();
+  if (!token) return { ok: false, error: 'GITHUB_TOKEN is not configured on Cloud Run.' };
+  const safeBranch = String(branch || '').trim();
+  if (!safeBranch.startsWith('agent/') && !safeBranch.startsWith('night/')) {
+    return { ok: false, error: 'Guardrail: chat commits must target an agent/* or night/* branch, never main.' };
+  }
+  const [owner, repoName] = String(repo || '').split('/');
+  if (!owner || !repoName) return { ok: false, error: 'Invalid repo format; expected owner/repo.' };
+
+  const headers = {
+    Accept: 'application/vnd.github+json',
+    Authorization: `Bearer ${token}`,
+    'X-GitHub-Api-Version': '2022-11-28',
+    'Content-Type': 'application/json',
+  };
+
+  const refCheck = await fetch(`${GITHUB_API_BASE}/repos/${owner}/${repoName}/git/ref/heads/${encodeURIComponent(safeBranch)}`, { headers });
+  if (refCheck.status === 404) {
+    const mainRefRes = await fetch(`${GITHUB_API_BASE}/repos/${owner}/${repoName}/git/ref/heads/main`, { headers });
+    if (mainRefRes.ok) {
+      const mainRef = await mainRefRes.json();
+      await fetch(`${GITHUB_API_BASE}/repos/${owner}/${repoName}/git/refs`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ ref: `refs/heads/${safeBranch}`, sha: mainRef.object.sha }),
+      });
+    }
+  }
+
+  let existingSha;
+  const checkFile = await fetch(
+    `${GITHUB_API_BASE}/repos/${owner}/${repoName}/contents/${encodeURIComponent(filePath)}?ref=${encodeURIComponent(safeBranch)}`,
+    { headers }
+  );
+  if (checkFile.ok) {
+    const fJson = await checkFile.json();
+    existingSha = fJson.sha;
+  }
+
+  const putRes = await fetch(
+    `${GITHUB_API_BASE}/repos/${owner}/${repoName}/contents/${encodeURIComponent(filePath)}`,
+    {
+      method: 'PUT',
+      headers,
+      body: JSON.stringify({
+        message: message || `chore(chat): update ${filePath}`,
+        content: Buffer.from(String(content || ''), 'utf-8').toString('base64'),
+        branch: safeBranch,
+        ...(existingSha ? { sha: existingSha } : {}),
+      }),
+    }
+  );
+  if (!putRes.ok) {
+    const errTxt = await putRes.text();
+    return { ok: false, error: `GitHub ${putRes.status}: ${errTxt.slice(0, 200)}` };
+  }
+  const putJson = await putRes.json();
+  return {
+    ok: true,
+    branch: safeBranch,
+    path: filePath,
+    commitSha: putJson?.commit?.sha || '',
+    commitUrl: putJson?.commit?.html_url || '',
+  };
+}
+
+function buildAttachmentPromptBlock(attachments) {
+  if (!Array.isArray(attachments) || attachments.length === 0) return '';
+  const blocks = [];
+  for (const att of attachments.slice(0, 5)) {
+    if (att.textContent) {
+      blocks.push(`[Attached File: ${att.name} (${att.sizeLabel})]\n${String(att.textContent).slice(0, 15000)}`);
+    } else {
+      blocks.push(`[Attached File: ${att.name} (${att.type}, ${att.sizeLabel})]`);
+    }
+  }
+  return blocks.length > 0 ? `\n\n--- ATTACHMENTS ---\n${blocks.join('\n\n')}` : '';
+}
+
+async function runOpenRouterChat({ model, systemInstruction, history, message, zdrRequired }) {
+  if (!OPENROUTER_API_KEY) {
+    return {
+      ok: true,
+      configured: false,
+      model,
+      provider: 'openrouter',
+      memoryHitsCount: 0,
+      toolEvents: [],
+      workerJobIds: [],
+      reply:
+        'OpenRouter model selected, but OPENROUTER_API_KEY is not set on Cloud Run yet. Run once in Cloud Shell:\n\ngcloud run services update yantra-command --region asia-south1 --update-env-vars OPENROUTER_API_KEY=sk-or-...',
+    };
+  }
+  const messages = [{ role: 'system', content: systemInstruction }];
+  for (const h of (Array.isArray(history) ? history.slice(-12) : [])) {
+    if (!h || !h.text) continue;
+    messages.push({ role: h.sender === 'USER' ? 'user' : 'assistant', content: String(h.text).slice(0, 4000) });
+  }
+  messages.push({ role: 'user', content: message });
+
+  const body = {
+    model,
+    messages,
+    ...(zdrRequired ? { provider: { zdr: true } } : {}),
+  };
+
+  const apiRes = await fetch('https://openrouter.ai/api/v1/chat/completions', {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${OPENROUTER_API_KEY}`,
+      'Content-Type': 'application/json',
+      'HTTP-Referer': 'https://project-yantra.github.io/command',
+      'X-Title': 'Yantra Command',
+    },
+    body: JSON.stringify(body),
+  });
+  if (!apiRes.ok) {
+    const errTxt = await apiRes.text();
+    throw new Error(`OpenRouter ${apiRes.status}: ${errTxt.slice(0, 300)}`);
+  }
+  const data = await apiRes.json();
+  const reply = data?.choices?.[0]?.message?.content || 'Done.';
+  return { ok: true, configured: true, model, provider: 'openrouter', reply };
+}
+
+app.post('/api/chat/stream', async (req, res) => {
+  res.setHeader('Content-Type', 'text/event-stream');
+  res.setHeader('Cache-Control', 'no-cache');
+  res.setHeader('Connection', 'keep-alive');
+
+  const sendEvent = (obj) => {
+    res.write(`data: ${JSON.stringify(obj)}\n\n`);
+  };
+
+  try {
+    const user = getIapUser(req);
+    const {
+      projectSlug = 'general',
+      projectName = 'Yantra Command',
+      threadTitle = 'General Thread',
+      message = '',
+      history = [],
+      model = GEMINI_MODEL,
+      provider = 'google',
+      zdrRequired = false,
+      githubRepo = '',
+      attachments = [],
+    } = req.body || {};
+
+    if (!message && (!Array.isArray(attachments) || attachments.length === 0)) {
+      sendEvent({ type: 'error', error: 'Missing chat message' });
+      return res.end();
+    }
+
+    sendEvent({ type: 'status', text: 'Checking Warm Memory...' });
+    const memoryHits = await recallWarmMemoryForChat(user.email, projectSlug, message || 'attachments', 4);
+    const memoryContext =
+      memoryHits.length > 0
+        ? memoryHits.map((m, i) => `[Memory ${i + 1}: ${m.title}]\n${m.content}`).join('\n\n')
+        : 'No prior Warm Memory entries found for this project yet.';
+
+    const attBlock = buildAttachmentPromptBlock(attachments);
+    const fullUserMsg = `${message}${attBlock}`.trim();
+
+    const systemInstruction = `You are Yantra Command's built-in AI orchestrator for Arvind Bajaj.
+Active Project: ${projectName} (slug: ${projectSlug}, repo: ${githubRepo || 'none'})
+Active Thread: ${threadTitle}
+Governance: ${zdrRequired ? 'B2B ZDR Enforced' : 'Personal Sutra'}
+Operating Style:
+- Keep responses concise, direct, and mobile-friendly (Pixel workflow).
+- Proactively call save_warm_memory when decisions/canons are locked.
+- Proactively call run_python_worker for HTML/ZIP/DOCX/PDF builds (write files to os.environ["YANTRA_OUTPUT_DIR"]).
+- When asked to commit code/docs to GitHub, call commit_to_branch using an agent/* branch (never main).
+
+Recalled Warm Memory:
+${memoryContext}`;
+
+    if (provider === 'openrouter') {
+      sendEvent({ type: 'status', text: `Routing via OpenRouter (${model})...` });
+      const orRes = await runOpenRouterChat({
+        model,
+        systemInstruction,
+        history,
+        message: fullUserMsg,
+        zdrRequired,
+      });
+      const text = orRes.reply || '';
+      const chunkSize = 48;
+      for (let i = 0; i < text.length; i += chunkSize) {
+        sendEvent({ type: 'delta', text: text.slice(i, i + chunkSize) });
+      }
+      sendEvent({
+        type: 'done',
+        payload: {
+          ...orRes,
+          memoryHitsCount: memoryHits.length,
+          toolEvents: zdrRequired ? ['ZDR Enforced'] : [],
+          workerJobIds: [],
+        },
+      });
+      return res.end();
+    }
+
+    if (!GEMINI_API_KEY) {
+      const msg = 'GEMINI_API_KEY is not set on Cloud Run.';
+      sendEvent({ type: 'delta', text: msg });
+      sendEvent({
+        type: 'done',
+        payload: { ok: true, configured: false, model: 'unconfigured', memoryHitsCount: 0, toolEvents: [], workerJobIds: [], reply: msg },
+      });
+      return res.end();
+    }
+
+    const contents = [];
+    for (const h of (Array.isArray(history) ? history.slice(-12) : [])) {
+      if (!h || !h.text) continue;
+      contents.push({
+        role: h.sender === 'USER' ? 'user' : 'model',
+        parts: [{ text: String(h.text).slice(0, 4000) }],
+      });
+    }
+    const userParts = [{ text: fullUserMsg }];
+    for (const att of (Array.isArray(attachments) ? attachments.slice(0, 3) : [])) {
+      if (att.dataUrl && String(att.dataUrl).startsWith('data:image/')) {
+        const match = String(att.dataUrl).match(/^data:(image\/[a-zA-Z0-9.+-]+);base64,(.+)$/);
+        if (match) {
+          userParts.push({ inline_data: { mime_type: match[1], data: match[2] } });
+        }
+      }
+    }
+    contents.push({ role: 'user', parts: userParts });
+
+    const targetModel = model || GEMINI_MODEL;
+    const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
+      targetModel
+    )}:generateContent?key=${encodeURIComponent(GEMINI_API_KEY)}`;
+
+    const toolEvents = [];
+    const workerJobIds = [];
+    let finalReply = '';
+
+    for (let step = 0; step < 3; step++) {
+      const apiRes = await fetch(endpoint, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          system_instruction: { parts: [{ text: systemInstruction }] },
+          contents,
+          tools: CHAT_TOOLS,
+        }),
+      });
+      if (!apiRes.ok) {
+        const errBody = await apiRes.text();
+        throw new Error(`Gemini API ${apiRes.status}: ${errBody.slice(0, 300)}`);
+      }
+      const data = await apiRes.json();
+      const parts = data?.candidates?.[0]?.content?.parts || [];
+      const fnCalls = parts.filter((p) => p.functionCall);
+
+      if (fnCalls.length === 0) {
+        finalReply = parts.map((p) => p.text || '').join('\n').trim();
+        break;
+      }
+
+      contents.push({ role: 'model', parts });
+      const fnResponseParts = [];
+
+      for (const callPart of fnCalls) {
+        const { name, args = {} } = callPart.functionCall;
+        let result;
+        if (name === 'save_warm_memory') {
+          sendEvent({ type: 'status', text: 'Saving canon to Warm Memory...' });
+          result = await saveWarmMemoryFromChat(user.email, projectSlug, args.title || threadTitle, args.content || '', args.tags || []);
+          toolEvents.push(`Saved to Memory: "${result.title}" (${result.chunksIndexed} chunk)`);
+        } else if (name === 'run_python_worker') {
+          sendEvent({ type: 'status', text: 'Dispatching Python Worker...' });
+          result = await dispatchWorkerFromChat(user.email, projectSlug, args.title || 'Chat Build Job', args.script || '');
+          if (result.jobId) workerJobIds.push(result.jobId);
+          toolEvents.push(result.ok ? `Dispatched Worker: ${result.jobId}` : `Worker dispatch failed: ${result.jobId}`);
+        } else if (name === 'commit_to_branch') {
+          sendEvent({ type: 'status', text: `Committing to ${args.branch || 'agent/*'}...` });
+          result = await commitFileToAgentBranch({
+            repo: args.repo || githubRepo,
+            branch: args.branch || `agent/${projectSlug}`,
+            path: args.path,
+            content: args.content,
+            message: args.message,
+          });
+          toolEvents.push(result.ok ? `Committed ${result.path} → ${result.branch}` : `Commit blocked: ${result.error}`);
+        } else {
+          result = { error: `Unknown tool: ${name}` };
+        }
+        fnResponseParts.push({ functionResponse: { name, response: { result } } });
+      }
+      contents.push({ role: 'user', parts: fnResponseParts });
+    }
+
+    const chunkSize = 48;
+    for (let i = 0; i < finalReply.length; i += chunkSize) {
+      sendEvent({ type: 'delta', text: finalReply.slice(i, i + chunkSize) });
+    }
+
+    sendEvent({
+      type: 'done',
+      payload: {
+        ok: true,
+        configured: true,
+        model: targetModel,
+        provider: 'google',
+        memoryHitsCount: memoryHits.length,
+        toolEvents,
+        workerJobIds,
+        reply: finalReply || 'Done.',
+      },
+    });
+    res.end();
+  } catch (err) {
+    sendEvent({ type: 'error', error: err.message || 'Stream failed' });
+    res.end();
+  }
+});
+
+app.post('/api/memory/import', async (req, res) => {
+  try {
+    const user = getIapUser(req);
+    const {
+      project = 'general',
+      sourceFormat = 'gemini',
+      filename = 'chat-export',
+      rawText = '',
+      distillWithAi = true,
+    } = req.body || {};
+
+    if (!rawText || typeof rawText !== 'string' || !rawText.trim()) {
+      return res.status(400).json({ error: 'Missing rawText to import' });
+    }
+
+    let extractedBlocks = [];
+    let conversationsParsed = 1;
+
+    if (sourceFormat === 'markdown') {
+      extractedBlocks = [rawText.trim()];
+    } else {
+      try {
+        const parsed = JSON.parse(rawText);
+        if (Array.isArray(parsed)) {
+          conversationsParsed = parsed.length;
+          for (const item of parsed.slice(0, 60)) {
+            if (sourceFormat === 'gemini') {
+              const title = item.title || item.header || 'Gemini Activity';
+              const body = item.subtitles?.map((s) => s.name).join(' ') || item.description || '';
+              if ((title + body).length > 35) extractedBlocks.push(`### ${title}\n${body}`);
+            } else if (sourceFormat === 'claude') {
+              const cname = item.name || 'Claude Chat';
+              const msgs = (item.chat_messages || [])
+                .map((m) => `${m.sender || 'user'}: ${String(m.text || '').slice(0, 1200)}`)
+                .join('\n');
+              if (msgs.length > 40) extractedBlocks.push(`### ${cname}\n${msgs}`);
+            } else {
+              const cname = item.title || 'ChatGPT Thread';
+              extractedBlocks.push(`### ${cname}\n${JSON.stringify(item.mapping || {}).slice(0, 2000)}`);
+            }
+          }
+        } else {
+          extractedBlocks = [JSON.stringify(parsed, null, 2).slice(0, 40000)];
+        }
+      } catch {
+        extractedBlocks = [rawText.trim()];
+      }
+    }
+
+    const combined = extractedBlocks.join('\n\n').slice(0, 45000);
+    let finalContent = combined;
+    let distilled = false;
+
+    if (distillWithAi && GEMINI_API_KEY && combined.length > 200) {
+      try {
+        const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
+          GEMINI_MODEL
+        )}:generateContent?key=${encodeURIComponent(GEMINI_API_KEY)}`;
+        const dRes = await fetch(endpoint, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            contents: [
+              {
+                role: 'user',
+                parts: [
+                  {
+                    text: `Distill the following imported ${sourceFormat} chat history for project "${project}". Strip all casual banter, greetings, and dead-end debugging. Output ONLY clean, structured markdown sections: (1) Locked Decisions & Architecture, (2) Brand & Design Canons, (3) Active Constraints, (4) Open Items.\n\n${combined.slice(0, 30000)}`,
+                  },
+                ],
+              },
+            ],
+          }),
+        });
+        if (dRes.ok) {
+          const dJson = await dRes.json();
+          const distilledText = (dJson?.candidates?.[0]?.content?.parts || [])
+            .map((p) => p.text || '')
+            .join('\n')
+            .trim();
+          if (distilledText.length > 60) {
+            finalContent = distilledText;
+            distilled = true;
+          }
+        }
+      } catch {
+        // Fallback to raw extracted blocks
+      }
+    }
+
+    const saved = await saveWarmMemoryFromChat(
+      user.email,
+      project,
+      `Imported (${sourceFormat}): ${filename}`,
+      finalContent,
+      ['imported', sourceFormat, project]
+    );
+
+    res.json({
+      ok: true,
+      project,
+      sourceFormat,
+      conversationsParsed,
+      chunksIndexed: saved.chunksIndexed,
+      distilled,
+      summaryPreview: finalContent.slice(0, 350),
+    });
+  } catch (err) {
+    res.status(500).json({ error: 'Memory import failed', detail: err.message });
+  }
+});
+
 app.get('*', (req, res) => {
   res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
   res.sendFile(path.join(DIST_DIR, 'index.html'));

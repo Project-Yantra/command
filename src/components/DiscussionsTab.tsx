@@ -1,23 +1,130 @@
 import React, { useState } from 'react';
+import { useEffect } from 'react';
 import {
   ChatAttachment,
+  ChatModelOption,
   DiscussionThread,
   Project,
   ThreadLane,
 } from '../types/command';
 import { RamblerBar } from './RamblerBar';
-import { Plus, Paperclip, ArrowRightCircle, BookOpen, Link2 } from 'lucide-react';
+import { getWorkerJob, WorkerArtifact, WorkerJobDetail } from '../lib/workerBridge';
+import {
+  Plus,
+  Paperclip,
+  ArrowRightCircle,
+  BookOpen,
+  Link2,
+  Download,
+  Cpu,
+  Loader2,
+  CheckCircle2,
+  AlertTriangle,
+} from 'lucide-react';
 
 interface DiscussionsTabProps {
   project: Project;
   discussions: DiscussionThread[];
   activeThreadId: string | null;
+  availableModels: ChatModelOption[];
+  selectedModelId: string;
+  onSelectModel: (modelId: string) => void;
   onSelectThread: (id: string) => void;
   onCreateThread: (lane: ThreadLane, title: string, linkedParentCode?: string) => void;
   onSendMessage: (threadId: string, text: string, attachments: ChatAttachment[]) => void;
   onLogToRegister: (thread: DiscussionThread, text: string) => void;
   onAppendToSummary: (text: string) => void;
 }
+
+const InlineWorkerJobCard: React.FC<{ jobId: string }> = ({ jobId }) => {
+  const [job, setJob] = useState<WorkerJobDetail | null>(null);
+  const [err, setErr] = useState<string | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+
+    const poll = async () => {
+      try {
+        const res = await getWorkerJob(jobId);
+        if (!active) return;
+        setJob(res.job);
+        if (res.job.status === 'queued' || res.job.status === 'running') {
+          timer = setTimeout(poll, 3500);
+        }
+      } catch (e: unknown) {
+        if (active) setErr(e instanceof Error ? e.message : 'Unable to check job');
+      }
+    };
+
+    poll();
+    return () => {
+      active = false;
+      if (timer) clearTimeout(timer);
+    };
+  }, [jobId]);
+
+  const downloadArtifact = (art: WorkerArtifact) => {
+    if (!art.base64) return;
+    const bin = atob(art.base64);
+    const bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    const blob = new Blob([bytes], { type: art.mimeType || 'application/octet-stream' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = art.filename;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  if (err) {
+    return (
+      <div className="mt-2 inline-flex items-center gap-1.5 rounded border border-terracotta/30 bg-terracotta/5 px-2.5 py-1 font-telemetry text-[10px] text-terracotta">
+        <AlertTriangle className="h-3 w-3" />
+        Worker {jobId}: {err}
+      </div>
+    );
+  }
+
+  const status = job?.status || 'queued';
+  const artifacts = job?.artifacts || [];
+
+  return (
+    <div className="mt-2 rounded border border-rudraksha/25 bg-shweta p-2 font-telemetry text-[11px]">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <span className="inline-flex items-center gap-1.5 font-bold text-masi">
+          {status === 'completed' ? (
+            <CheckCircle2 className="h-3.5 w-3.5 text-sage" />
+          ) : status === 'failed' ? (
+            <AlertTriangle className="h-3.5 w-3.5 text-terracotta" />
+          ) : (
+            <Loader2 className="h-3.5 w-3.5 animate-spin text-terracotta" />
+          )}
+          <Cpu className="h-3 w-3 text-rudraksha" />
+          {job?.title || `Worker ${jobId}`}
+        </span>
+        <span className="uppercase text-[10px] text-rudraksha">{status}</span>
+      </div>
+      {artifacts.length > 0 && (
+        <div className="mt-1.5 flex flex-wrap gap-1.5">
+          {artifacts.map((art, i) => (
+            <button
+              key={`${art.filename}-${i}`}
+              type="button"
+              disabled={!art.base64}
+              onClick={() => downloadArtifact(art)}
+              className="inline-flex items-center gap-1 rounded bg-masi px-2.5 py-1 text-[10px] font-bold text-shweta hover:bg-terracotta disabled:opacity-50"
+            >
+              <Download className="h-3 w-3" />
+              {art.filename} ({Math.max(1, Math.round(art.sizeBytes / 1024))} KB)
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+};
 
 const LANES: Array<{ id: ThreadLane; label: string; hint: string }> = [
   { id: 'REQ', label: 'Requirements (REQ)', hint: 'Core product rules & architecture' },
@@ -29,6 +136,9 @@ export const DiscussionsTab: React.FC<DiscussionsTabProps> = ({
   project,
   discussions,
   activeThreadId,
+  availableModels,
+  selectedModelId,
+  onSelectModel,
   onSelectThread,
   onCreateThread,
   onSendMessage,
@@ -186,12 +296,24 @@ export const DiscussionsTab: React.FC<DiscussionsTabProps> = ({
                   }`}
                 >
                   <div className="mb-0.5 flex items-center justify-between font-telemetry text-[10px] text-rudraksha">
-                    <span className="font-bold">
+                    <span className="flex items-center gap-1.5 font-bold">
                       {m.sender === 'USER' ? 'YOU' : 'YANTRA COMMAND'}
+                      {m.modelUsed && (
+                        <span className="rounded bg-vibhuti px-1.5 py-0.5 text-[9px] font-normal text-rudraksha">
+                          {m.modelUsed}
+                        </span>
+                      )}
                     </span>
                     <span>{m.createdAt}</span>
                   </div>
-                  <p className="text-masi">{m.text}</p>
+                  <p className="whitespace-pre-wrap text-masi">{m.text}</p>
+                  {m.workerJobIds && m.workerJobIds.length > 0 && (
+                    <div className="space-y-1.5">
+                      {m.workerJobIds.map((jid) => (
+                        <InlineWorkerJobCard key={jid} jobId={jid} />
+                      ))}
+                    </div>
+                  )}
                   {m.attachments && m.attachments.length > 0 && (
                     <div className="mt-1.5 flex flex-wrap gap-1.5">
                       {m.attachments.map((att) => (
@@ -212,6 +334,10 @@ export const DiscussionsTab: React.FC<DiscussionsTabProps> = ({
 
           <RamblerBar
             onSendMessage={(text, atts) => onSendMessage(activeThread.id, text, atts)}
+            availableModels={availableModels}
+            selectedModelId={selectedModelId}
+            onSelectModel={onSelectModel}
+            zdrRequired={project.zdrRequired}
           />
         </section>
       ) : (
