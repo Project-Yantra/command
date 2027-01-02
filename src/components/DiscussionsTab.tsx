@@ -11,6 +11,7 @@ import {
 } from '../types/command';
 import { RamblerBar } from './RamblerBar';
 import { getPythonWorkerJob, WorkerJobDetail } from '../lib/workerBridge';
+import { approveTicketDraft } from '../lib/chatOrchestratorBridge';
 import {
   Plus,
   Paperclip,
