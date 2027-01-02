@@ -389,3 +389,31 @@ export function pruneFactoryTickets(params: {
     body: JSON.stringify(params),
   });
 }
+
+export interface UserProfile {
+  profileId: string;
+  loginEmail: string;
+  displayName: string;
+  contactEmail: string;
+  gitAuthorName: string;
+  gitAuthorEmail: string;
+  defaultProject: string;
+  defaultBucket: 'ultra' | 'openrouter';
+  linkedEmails?: string[];
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+export function getUserProfile(): Promise<{ ok: boolean; profile: UserProfile }> {
+  return controlFetch('/api/profile', { method: 'GET' });
+}
+
+export function updateUserProfile(
+  updates: Partial<Pick<UserProfile, 'displayName' | 'contactEmail' | 'gitAuthorName' | 'gitAuthorEmail' | 'defaultProject' | 'defaultBucket'>>
+): Promise<{ ok: boolean; profile: UserProfile }> {
+  return controlFetch('/api/profile', {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(updates),
+  });
+}

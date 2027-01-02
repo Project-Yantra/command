@@ -12,7 +12,7 @@ const DIST_DIR = path.resolve(__dirname, '..', 'dist');
 
 const app = express();
 const PORT = parseInt(process.env.PORT || '8080', 10);
-const APP_VERSION = '3.3.4';
+const APP_VERSION = '3.4.0';
 const DEFAULT_HARNESS = 'antigravity';
 const ALLOWED_STATUSES = new Set(['queued', 'running', 'completed', 'failed']);
 
@@ -42,6 +42,7 @@ const TICKETS_COL = 'yantra_command_factory_tickets';
 const HERMES_RUNS_COL = 'yantra_command_hermes_runs';
 const DEPLOYS_COL = 'yantra_command_deploys';
 const AGENTS_COL = 'yantra_command_agents';
+const PROFILES_COL = 'yantra_command_profiles';
 const HERMES_JOB_NAME = (process.env.HERMES_JOB_NAME || 'yantra-hermes-runner').trim();
 const YANTRA_MCP_TOKEN = (process.env.YANTRA_MCP_TOKEN || '').trim();
 const WARM_MEMORY_DIM = 768;
@@ -96,6 +97,46 @@ function getIapUser(req) {
 
 function getWorkspaceDocId(email) {
   return email.replace(/[^a-z0-9._-]/gi, '_');
+}
+
+function makeProfileId(email) {
+  const hash = crypto.createHash('sha256').update(String(email || '').trim().toLowerCase()).digest('hex').slice(0, 10);
+  return `prof_${hash}`;
+}
+
+async function resolveUserProfile(email) {
+  const normalized = String(email || '').trim().toLowerCase();
+  const profileId = makeProfileId(normalized);
+  const ref = db.collection(PROFILES_COL).doc(profileId);
+  const snap = await ref.get();
+  if (snap.exists) {
+    return snap.data();
+  }
+  const defaultName = normalized.includes('@') ? normalized.split('@')[0] : normalized || 'operator';
+  const now = new Date().toISOString();
+  const profile = {
+    profileId,
+    loginEmail: normalized,
+    displayName: defaultName,
+    contactEmail: normalized,
+    gitAuthorName: defaultName,
+    gitAuthorEmail: normalized,
+    defaultProject: 'sutra-intranet',
+    defaultBucket: 'ultra',
+    linkedEmails: normalized ? [normalized] : [],
+    createdAt: now,
+    updatedAt: now,
+  };
+  await ref.set(profile);
+  return profile;
+}
+
+async function resolveProfileEmailById(profileId) {
+  if (!profileId) return '';
+  const snap = await db.collection(PROFILES_COL).doc(String(profileId).trim()).get();
+  if (!snap.exists) return '';
+  const data = snap.data() || {};
+  return String(data.loginEmail || '').trim().toLowerCase();
 }
 
 function sanitizeHarness(rawHarness) {
@@ -2420,6 +2461,39 @@ app.get('/api/guardrails/audit', async (req, res) => {
   }
 });
 
+app.get('/api/profile', async (req, res) => {
+  try {
+    const user = getIapUser(req);
+    const profile = await resolveUserProfile(user.email);
+    res.json({ ok: true, profile });
+  } catch (err) {
+    res.status(500).json({ error: 'Failed to load profile', detail: err.message });
+  }
+});
+
+app.put('/api/profile', async (req, res) => {
+  try {
+    const user = getIapUser(req);
+    const existing = await resolveUserProfile(user.email);
+    const body = req.body || {};
+    const updated = {
+      ...existing,
+      displayName: String(body.displayName ?? existing.displayName).trim().slice(0, 80) || existing.displayName,
+      contactEmail: String(body.contactEmail ?? existing.contactEmail).trim().slice(0, 120) || existing.loginEmail,
+      gitAuthorName: String(body.gitAuthorName ?? existing.gitAuthorName).trim().slice(0, 80) || existing.displayName,
+      gitAuthorEmail: String(body.gitAuthorEmail ?? existing.gitAuthorEmail).trim().slice(0, 120) || existing.loginEmail,
+      defaultProject: String(body.defaultProject ?? existing.defaultProject).trim().slice(0, 60) || 'sutra-intranet',
+      defaultBucket: body.defaultBucket === 'openrouter' ? 'openrouter' : 'ultra',
+      updatedAt: new Date().toISOString(),
+    };
+    await db.collection(PROFILES_COL).doc(existing.profileId).set(updated, { merge: true });
+    await logAuditEvent(user.email, 'PROFILE_UPDATED', 'ALLOWED', `${existing.profileId} (${updated.displayName})`);
+    res.json({ ok: true, profile: updated });
+  } catch (err) {
+    res.status(500).json({ error: 'Failed to update profile', detail: err.message });
+  }
+});
+
 app.get('/api/factory/tickets', async (req, res) => {
   try {
     const user = getIapUser(req);
@@ -2573,7 +2647,7 @@ Reply strictly starting with PASS or FAIL on line 1, followed by at most 5 conci
 // Stage 5B (v3.0.0): MCP Tool Bridge, Sandboxed Hermes Runner & Morning Report
 // ============================================================================
 
-async function triggerHermesCloudRunJob(runId, ticketId, projectSlug, providerBucket = 'ultra', ownerEmail = '') {
+async function triggerHermesCloudRunJob(runId, ticketId, projectSlug, providerBucket = 'ultra', ownerEmail = '', profileId = '') {
   const projectId = await resolveGcpProjectId();
   if (!projectId) {
     return { ok: false, executionName: null, notice: 'GCP_PROJECT_ID not resolved; run recorded in Firestore.' };
@@ -2597,6 +2671,7 @@ async function triggerHermesCloudRunJob(runId, ticketId, projectSlug, providerBu
               { name: 'YANTRA_PROJECT', value: projectSlug },
               { name: 'YANTRA_PROVIDER_BUCKET', value: providerBucket || 'ultra' },
               ...(ownerEmail ? [{ name: 'YANTRA_OWNER_EMAIL', value: ownerEmail }] : []),
+              ...(profileId ? [{ name: 'YANTRA_PROFILE_ID', value: profileId }] : []),
             ],
           },
         ],
@@ -2635,6 +2710,7 @@ app.get('/api/mcp/tools', (req, res) => {
     ok: true,
     protocol: 'yantra-mcp-v1',
     tools: [
+      { name: 'get_ticket', description: 'Fetch full 4-Field Ticket details by ticketId' },
       { name: 'search_warm_memory', description: 'Semantic cosine recall over Firestore Warm Memory (read-only)' },
       { name: 'save_warm_memory', description: 'Persist locked decisions/canons into Firestore Warm Memory' },
       { name: 'commit_to_agent_branch', description: 'Commit file to agent/* or night/* branch (secret-scanned, main hard-denied)' },
@@ -2649,7 +2725,21 @@ app.post('/api/mcp/call', async (req, res) => {
     const auth = authorizeMcpRequest(req);
     if (!auth.authorized) return res.status(401).json({ error: 'Unauthorized MCP request' });
 
+    const headerProfileId = String(req.header('x-yantra-profile-id') || '').trim();
+    if (headerProfileId) {
+      const resolvedEmail = await resolveProfileEmailById(headerProfileId);
+      if (resolvedEmail) auth.email = resolvedEmail;
+    }
+
     const { tool = '', args = {} } = req.body || {};
+
+    if (tool === 'get_ticket') {
+      const ticketId = String(args.ticketId || '').trim();
+      if (!ticketId) return res.status(400).json({ ok: false, error: 'Missing ticketId' });
+      const snap = await db.collection(TICKETS_COL).doc(ticketId).get();
+      if (!snap.exists) return res.status(404).json({ ok: false, error: `Ticket ${ticketId} not found` });
+      return res.json({ ok: true, ticket: snap.data() });
+    }
     const ctrl = await getUserControls(auth.email);
     if (ctrl.stopAll && tool !== 'report_ticket_status') {
       await logAuditEvent(auth.email, `MCP_${tool}`, 'BLOCKED', 'Kill switch active');
@@ -2808,11 +2898,13 @@ app.post('/api/hermes/run', async (req, res) => {
 
     const runId = `hrm_${Date.now().toString().slice(-6)}`;
     const now = new Date().toISOString();
-    const trigger = await triggerHermesCloudRunJob(runId, ticketId, ticket.project || 'general', ticket.providerBucket || 'ultra', user.email);
+    const profile = await resolveUserProfile(user.email);
+    const trigger = await triggerHermesCloudRunJob(runId, ticketId, ticket.project || 'general', ticket.providerBucket || 'ultra', user.email, profile.profileId);
 
     const runDoc = {
       runId,
       owner: user.email,
+      ownerProfileId: profile.profileId,
       ticketId,
       project: ticket.project || 'general',
       title: ticket.title || ticketId,

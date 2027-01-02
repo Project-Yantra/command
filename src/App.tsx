@@ -40,6 +40,7 @@ import { WarmMemoryModal } from './components/WarmMemoryModal';
 import { PythonWorkerModal } from './components/PythonWorkerModal';
 import { GuardrailsModal } from './components/GuardrailsModal';
 import { AgentsModal } from './components/AgentsModal';
+import { ProfileModal } from './components/ProfileModal';
 import { getGuardrailsStatus } from './lib/guardrailsBridge';
 import { ArrowLeft, Lock, Package, RotateCcw } from 'lucide-react';
 
@@ -78,6 +79,7 @@ export default function App() {
   const [showWarmMemory, setShowWarmMemory] = useState(false);
   const [showPythonWorker, setShowPythonWorker] = useState(false);
   const [showAgents, setShowAgents] = useState(false);
+  const [showProfile, setShowProfile] = useState(false);
   const [showGuardrails, setShowGuardrails] = useState(false);
   const [killSwitchActive, setKillSwitchActive] = useState(false);
 
@@ -908,6 +910,7 @@ export default function App() {
         onOpenWarmMemory={() => setShowWarmMemory(true)}
         onOpenPythonWorker={() => setShowPythonWorker(true)}
         onOpenAgents={() => setShowAgents(true)}
+        onOpenProfile={() => setShowProfile(true)}
         onOpenGuardrails={() => setShowGuardrails(true)}
         killSwitchActive={killSwitchActive}
         onToggleFlightMode={() => setFlightModeSimulated((v) => !v)}
@@ -1251,6 +1254,13 @@ export default function App() {
           onClose={() => setShowAgents(false)}
           onOpenPythonWorker={() => setShowPythonWorker(true)}
           killSwitchActive={killSwitchActive}
+          projectSlugs={state.projects.map((p) => p.slug)}
+        />
+      )}
+
+      {showProfile && (
+        <ProfileModal
+          onClose={() => setShowProfile(false)}
           projectSlugs={state.projects.map((p) => p.slug)}
         />
       )}

@@ -17,9 +17,10 @@ import {
   ShieldAlert,
   ShieldCheck,
   Bot,
+  UserCircle,
 } from 'lucide-react';
 
-const PLATFORM_BADGE = 'v3.3.4';
+const PLATFORM_BADGE = 'v3.4.0';
 
 interface HeaderCreditPulseProps {
   mudra: MudraState;
@@ -33,6 +34,7 @@ interface HeaderCreditPulseProps {
   onOpenWarmMemory: () => void;
   onOpenPythonWorker: () => void;
   onOpenAgents: () => void;
+  onOpenProfile: () => void;
   onOpenGuardrails: () => void;
   killSwitchActive: boolean;
   onToggleFlightMode: () => void;
@@ -57,6 +59,7 @@ export const HeaderCreditPulse: React.FC<HeaderCreditPulseProps> = ({
   onOpenWarmMemory,
   onOpenPythonWorker,
   onOpenAgents,
+  onOpenProfile,
   onOpenGuardrails,
   killSwitchActive,
   onToggleFlightMode,
@@ -151,6 +154,14 @@ export const HeaderCreditPulse: React.FC<HeaderCreditPulseProps> = ({
           >
             <Bot className="h-3.5 w-3.5 text-terracotta" />
             <span className="hidden sm:inline">Agents</span>
+          </button>
+          <button
+            onClick={onOpenProfile}
+            className="inline-flex items-center gap-1 rounded border border-rudraksha/25 bg-shweta px-2 py-1 font-telemetry text-[11px] font-bold text-masi hover:border-terracotta"
+            title="Operator Profile & Unified Identity"
+          >
+            <UserCircle className="h-3.5 w-3.5 text-sage" />
+            <span className="hidden sm:inline">Profile</span>
           </button>
           <button
             onClick={onOpenGuardrails}
