@@ -199,8 +199,14 @@ export function listAuditLog(): Promise<{ ok: boolean; entries: AuditLogEntry[] 
   return controlFetch('/api/guardrails/audit', { method: 'GET' });
 }
 
-export function listFactoryTickets(project = ''): Promise<{ ok: boolean; tickets: FactoryTicket[] }> {
-  const qs = project ? `?project=${encodeURIComponent(project)}` : '';
+export function listFactoryTickets(
+  project = '',
+  includeArchived = false
+): Promise<{ ok: boolean; tickets: FactoryTicket[] }> {
+  const params = new URLSearchParams();
+  if (project) params.set('project', project);
+  if (includeArchived) params.set('includeArchived', 'true');
+  const qs = params.toString() ? `?${params.toString()}` : '';
   return controlFetch(`/api/factory/tickets${qs}`, { method: 'GET' });
 }
 
@@ -369,4 +375,15 @@ export function pruneHermesRuns(params: {
 
 export function cancelCloudDeploy(buildId: string): Promise<{ ok: boolean; buildId: string; status: string }> {
   return controlFetch(`/api/deploy/cancel/${encodeURIComponent(buildId)}`, { method: 'POST' });
+}
+
+export function pruneFactoryTickets(params: {
+  mode: 'finished' | 'single';
+  ticketId?: string;
+}): Promise<{ ok: boolean; prunedCount: number }> {
+  return controlFetch('/api/factory/tickets/prune', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(params),
+  });
 }

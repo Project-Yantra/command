@@ -12,7 +12,7 @@ const DIST_DIR = path.resolve(__dirname, '..', 'dist');
 
 const app = express();
 const PORT = parseInt(process.env.PORT || '8080', 10);
-const APP_VERSION = '3.3.3';
+const APP_VERSION = '3.3.4';
 const DEFAULT_HARNESS = 'antigravity';
 const ALLOWED_STATUSES = new Set(['queued', 'running', 'completed', 'failed']);
 
@@ -2424,13 +2424,15 @@ app.get('/api/factory/tickets', async (req, res) => {
   try {
     const user = getIapUser(req);
     const project = String(req.query.project || '').trim();
+    const includeArchived = String(req.query.includeArchived || '').toLowerCase() === 'true';
     const snap = await db
       .collection(TICKETS_COL)
       .where('owner', '==', user.email)
-      .limit(50)
+      .limit(80)
       .get();
     let tickets = snap.docs
       .map((d) => d.data())
+      .filter((t) => includeArchived || !t.archived)
       .sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)));
     if (project) {
       tickets = tickets.filter((t) => t.project === project);
@@ -2438,6 +2440,34 @@ app.get('/api/factory/tickets', async (req, res) => {
     res.json({ ok: true, tickets });
   } catch (err) {
     res.status(500).json({ error: 'Failed to list tickets', detail: err.message });
+  }
+});
+
+app.post('/api/factory/tickets/prune', async (req, res) => {
+  try {
+    const user = getIapUser(req);
+    const mode = String(req.body?.mode || 'finished').trim();
+    const ticketId = String(req.body?.ticketId || '').trim();
+    const now = new Date().toISOString();
+
+    if (mode === 'single' && ticketId) {
+      await db.collection(TICKETS_COL).doc(ticketId).set({ archived: true, archivedAt: now }, { merge: true });
+      return res.json({ ok: true, prunedCount: 1 });
+    }
+
+    const snap = await db.collection(TICKETS_COL).where('owner', '==', user.email).limit(100).get();
+    const toArchive = snap.docs.filter((d) => {
+      const data = d.data();
+      if (data.archived) return false;
+      const st = String(data.status || '').toLowerCase();
+      return ['passed', 'parked', 'completed', 'failed'].includes(st);
+    });
+    await Promise.all(
+      toArchive.map((d) => d.ref.set({ archived: true, archivedAt: now }, { merge: true }))
+    );
+    res.json({ ok: true, prunedCount: toArchive.length });
+  } catch (err) {
+    res.status(500).json({ error: 'Failed to archive tickets', detail: err.message });
   }
 });
 
@@ -2543,7 +2573,7 @@ Reply strictly starting with PASS or FAIL on line 1, followed by at most 5 conci
 // Stage 5B (v3.0.0): MCP Tool Bridge, Sandboxed Hermes Runner & Morning Report
 // ============================================================================
 
-async function triggerHermesCloudRunJob(runId, ticketId, projectSlug, providerBucket = 'ultra') {
+async function triggerHermesCloudRunJob(runId, ticketId, projectSlug, providerBucket = 'ultra', ownerEmail = '') {
   const projectId = await resolveGcpProjectId();
   if (!projectId) {
     return { ok: false, executionName: null, notice: 'GCP_PROJECT_ID not resolved; run recorded in Firestore.' };
@@ -2566,6 +2596,7 @@ async function triggerHermesCloudRunJob(runId, ticketId, projectSlug, providerBu
               { name: 'YANTRA_TICKET_ID', value: ticketId },
               { name: 'YANTRA_PROJECT', value: projectSlug },
               { name: 'YANTRA_PROVIDER_BUCKET', value: providerBucket || 'ultra' },
+              ...(ownerEmail ? [{ name: 'YANTRA_OWNER_EMAIL', value: ownerEmail }] : []),
             ],
           },
         ],
@@ -2777,7 +2808,7 @@ app.post('/api/hermes/run', async (req, res) => {
 
     const runId = `hrm_${Date.now().toString().slice(-6)}`;
     const now = new Date().toISOString();
-    const trigger = await triggerHermesCloudRunJob(runId, ticketId, ticket.project || 'general', ticket.providerBucket || 'ultra');
+    const trigger = await triggerHermesCloudRunJob(runId, ticketId, ticket.project || 'general', ticket.providerBucket || 'ultra', user.email);
 
     const runDoc = {
       runId,

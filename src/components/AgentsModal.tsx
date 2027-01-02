@@ -21,6 +21,7 @@ import {
   listRegisteredAgents,
   MorningReportResponse,
   pruneCloudDeploys,
+  pruneFactoryTickets,
   pruneHermesRuns,
   registerAgent,
   RegisteredAgent,
@@ -86,6 +87,8 @@ export const AgentsModal: React.FC<AgentsModalProps> = ({
   const [showAllRuns, setShowAllRuns] = useState(false);
   const [pruningDeploys, setPruningDeploys] = useState(false);
   const [pruningRuns, setPruningRuns] = useState(false);
+  const [pruningTickets, setPruningTickets] = useState(false);
+  const [showArchivedTickets, setShowArchivedTickets] = useState(false);
   const [savingTicket, setSavingTicket] = useState(false);
 
   // Runs & Morning Report
@@ -314,6 +317,34 @@ export const AgentsModal: React.FC<AgentsModalProps> = ({
       setError(e instanceof Error ? e.message : 'Failed to prune runs');
     } finally {
       setPruningRuns(false);
+    }
+  };
+
+  const handlePruneTickets = async (mode: 'finished' | 'single', ticketId?: string) => {
+    setPruningTickets(true);
+    setError(null);
+    try {
+      const res = await pruneFactoryTickets({ mode, ticketId });
+      const tRes = await listFactoryTickets(undefined, showArchivedTickets);
+      setTickets(tRes.tickets || []);
+      if (mode === 'finished') {
+        setNotice(res.prunedCount > 0 ? `Archived ${res.prunedCount} finished ticket(s).` : 'No finished tickets to archive.');
+      }
+    } catch (e: unknown) {
+      setError(e instanceof Error ? e.message : 'Failed to archive tickets');
+    } finally {
+      setPruningTickets(false);
+    }
+  };
+
+  const handleToggleArchivedTickets = async () => {
+    const next = !showArchivedTickets;
+    setShowArchivedTickets(next);
+    try {
+      const tRes = await listFactoryTickets(undefined, next);
+      setTickets(tRes.tickets || []);
+    } catch (e: unknown) {
+      setError(e instanceof Error ? e.message : 'Failed to reload tickets');
     }
   };
 
@@ -654,23 +685,60 @@ export const AgentsModal: React.FC<AgentsModalProps> = ({
               </form>
 
               <div className="space-y-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="font-telemetry text-xs font-bold uppercase text-rudraksha">
+                    Queued &amp; Active Tickets ({tickets.length})
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={handleToggleArchivedTickets}
+                      className="font-telemetry text-[10px] font-bold text-sage hover:underline"
+                    >
+                      {showArchivedTickets ? 'Hide archived' : 'Show archived'}
+                    </button>
+                    {tickets.length > 0 && (
+                      <button
+                        type="button"
+                        disabled={pruningTickets}
+                        onClick={() => handlePruneTickets('finished')}
+                        className="inline-flex items-center gap-1 rounded border border-rudraksha/25 bg-shweta px-2 py-0.5 font-telemetry text-[10px] font-bold text-rudraksha hover:border-terracotta hover:text-terracotta disabled:opacity-50"
+                      >
+                        <Trash2 className="h-3 w-3" />
+                        Prune Finished
+                      </button>
+                    )}
+                  </div>
+                </div>
                 {tickets.length === 0 ? (
                   <p className="py-4 text-center font-telemetry text-xs text-rudraksha">
-                    No tickets queued yet.
+                    No active tickets queued.
                   </p>
                 ) : (
                   tickets.map((t) => (
                     <div
                       key={t.ticketId}
-                      className="rounded border border-rudraksha/20 bg-shweta p-3 text-xs"
+                      className={`rounded border border-rudraksha/20 bg-shweta p-3 text-xs ${t.archived ? 'opacity-65' : ''}`}
                     >
-                      <div className="flex items-center justify-between font-telemetry">
+                      <div className="flex items-center justify-between gap-2 font-telemetry">
                         <span className="font-bold text-masi">
                           {t.ticketId} • {t.title}
                         </span>
-                        <span className="rounded bg-vibhuti px-2 py-0.5 text-[10px] uppercase text-rudraksha">
-                          {t.project} • {t.status}
-                        </span>
+                        <div className="flex items-center gap-1.5">
+                          <span className="rounded bg-vibhuti px-2 py-0.5 text-[10px] uppercase text-rudraksha">
+                            {t.project} • {t.archived ? 'ARCHIVED' : t.status}
+                          </span>
+                          {!t.archived && (
+                            <button
+                              type="button"
+                              onClick={() => handlePruneTickets('single', t.ticketId)}
+                              title="Archive this ticket"
+                              className="rounded p-0.5 text-rudraksha/70 hover:bg-vibhuti hover:text-terracotta"
+                            >
+                              <X className="h-3 w-3" />
+                            </button>
+                          )}
+                        </div>
                       </div>
                       <div className="mt-1.5 space-y-0.5 text-[11px] text-rudraksha">
                         <div><strong>Outcome:</strong> {t.outcome}</div>
@@ -824,15 +892,27 @@ export const AgentsModal: React.FC<AgentsModalProps> = ({
                     <Sunrise className="h-4 w-4 text-terracotta" />
                     Morning Report (Max 25 Lines)
                   </div>
-                  <button
-                    type="button"
-                    disabled={loadingReport}
-                    onClick={handleGenerateReport}
-                    className="inline-flex items-center gap-1.5 rounded bg-masi px-3 py-1.5 font-telemetry text-[11px] font-bold uppercase text-shweta hover:bg-terracotta disabled:opacity-50"
-                  >
-                    {loadingReport && <Loader2 className="h-3 w-3 animate-spin" />}
-                    Generate Report
-                  </button>
+                  <div className="flex items-center gap-1.5">
+                    {morningReport && (
+                      <button
+                        type="button"
+                        onClick={() => setMorningReport(null)}
+                        className="inline-flex items-center gap-1 rounded border border-rudraksha/25 bg-shweta px-2.5 py-1.5 font-telemetry text-[10px] font-bold uppercase text-rudraksha hover:border-terracotta hover:text-terracotta"
+                      >
+                        <X className="h-3 w-3" />
+                        Hide
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      disabled={loadingReport}
+                      onClick={handleGenerateReport}
+                      className="inline-flex items-center gap-1.5 rounded bg-masi px-3 py-1.5 font-telemetry text-[11px] font-bold uppercase text-shweta hover:bg-terracotta disabled:opacity-50"
+                    >
+                      {loadingReport && <Loader2 className="h-3 w-3 animate-spin" />}
+                      Generate Report
+                    </button>
+                  </div>
                 </div>
                 {morningReport && (
                   <pre className="overflow-x-auto whitespace-pre-wrap rounded border border-rudraksha/20 bg-shweta p-3 font-telemetry text-[11px] text-masi">

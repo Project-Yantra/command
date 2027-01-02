@@ -12,6 +12,7 @@ TICKET_ID = os.environ.get("YANTRA_TICKET_ID", "").strip()
 RUN_ID = os.environ.get("YANTRA_HERMES_RUN_ID", "").strip()
 PROJECT_SLUG = os.environ.get("YANTRA_PROJECT", "general").strip()
 PROVIDER_BUCKET = os.environ.get("YANTRA_PROVIDER_BUCKET", "ultra").strip()
+OWNER_EMAIL = os.environ.get("YANTRA_OWNER_EMAIL", "").strip()
 
 
 def fetch_iap_access_token() -> str:
@@ -40,6 +41,8 @@ def mcp_call(tool_name: str, args: dict) -> dict:
         "Content-Type": "application/json",
         "X-Yantra-MCP-Token": MCP_TOKEN,
     }
+    if OWNER_EMAIL:
+        headers["X-Yantra-Owner-Email"] = OWNER_EMAIL
     access_token = fetch_iap_access_token()
     if access_token:
         headers["Authorization"] = f"Bearer {access_token}"
