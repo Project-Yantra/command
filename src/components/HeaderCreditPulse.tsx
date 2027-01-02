@@ -18,9 +18,10 @@ import {
   ShieldCheck,
   Bot,
   UserCircle,
+  HardDrive,
 } from 'lucide-react';
 
-const PLATFORM_BADGE = 'v3.4.1';
+const PLATFORM_BADGE = 'v3.5.0';
 
 interface HeaderCreditPulseProps {
   mudra: MudraState;
@@ -32,6 +33,7 @@ interface HeaderCreditPulseProps {
   onOpenLiveOps: () => void;
   onOpenRepoExplorer: () => void;
   onOpenWarmMemory: () => void;
+  onOpenDriveLibrary: () => void;
   onOpenPythonWorker: () => void;
   onOpenAgents: () => void;
   onOpenProfile: () => void;
@@ -57,6 +59,7 @@ export const HeaderCreditPulse: React.FC<HeaderCreditPulseProps> = ({
   onOpenLiveOps,
   onOpenRepoExplorer,
   onOpenWarmMemory,
+  onOpenDriveLibrary,
   onOpenPythonWorker,
   onOpenAgents,
   onOpenProfile,
@@ -137,6 +140,14 @@ export const HeaderCreditPulse: React.FC<HeaderCreditPulseProps> = ({
           >
             <Database className="h-3.5 w-3.5 text-sage" />
             <span>Memory</span>
+          </button>
+          <button
+            onClick={onOpenDriveLibrary}
+            className="inline-flex items-center gap-1 rounded border border-rudraksha/25 bg-shweta px-2 py-1 font-telemetry text-[11px] font-bold text-masi hover:border-sage hover:text-sage"
+            title="Google Drive Artifact Library (Sutra_Workspace & Working Files)"
+          >
+            <HardDrive className="h-3.5 w-3.5 text-sage" />
+            <span className="hidden sm:inline">Drive</span>
           </button>
 
           <button

@@ -10,6 +10,7 @@ import {
   WarmMemoryFullDoc,
   WarmMemoryHit,
 } from '../lib/warmMemoryBridge';
+import { uploadToDrive } from '../lib/driveBridge';
 import {
   ArrowLeft,
   Check,
@@ -17,6 +18,7 @@ import {
   Database,
   Download,
   Eye,
+  HardDrive,
   Loader2,
   PlusCircle,
   RefreshCw,
@@ -111,6 +113,7 @@ export const WarmMemoryModal: React.FC<WarmMemoryModalProps> = ({ onClose }) => 
   const [viewingDoc, setViewingDoc] = useState<WarmMemoryFullDoc | null>(null);
   const [busyDocId, setBusyDocId] = useState<string | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [driveNotice, setDriveNotice] = useState<string | null>(null);
 
   const buildMarkdownExport = (full: WarmMemoryFullDoc): string => {
     const body = (full.stitchedContent || full.content || '').trim();
@@ -163,6 +166,24 @@ export const WarmMemoryModal: React.FC<WarmMemoryModalProps> = ({ onClose }) => 
       setTimeout(() => setCopiedId((prev) => (prev === docId ? null : prev)), 2000);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to copy document');
+    } finally {
+      setBusyDocId(null);
+    }
+  };
+
+  const handleSaveToDrive = async (docId: string, preloaded?: WarmMemoryFullDoc) => {
+    setBusyDocId(docId);
+    setError(null);
+    setDriveNotice(null);
+    try {
+      const full = preloaded || (await getWarmMemoryDoc(docId));
+      const md = buildMarkdownExport(full);
+      const filename = slugifyFilename(full.title);
+      const subpath = full.project === 'sutra-intranet' ? '02_Sutra_CMS/sutra-hub' : '03_Artifacts_Library';
+      const res = await uploadToDrive({ subpath, filename, content: md, mimeType: 'text/markdown' });
+      setDriveNotice(`Saved to Sutra_Workspace/${subpath}/${res.name}`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to save to Google Drive');
     } finally {
       setBusyDocId(null);
     }
@@ -591,6 +612,14 @@ export const WarmMemoryModal: React.FC<WarmMemoryModalProps> = ({ onClose }) => 
                       {copiedId === viewingDoc.docId ? 'Copied' : 'Copy MD'}
                     </button>
                     <button
+                      onClick={() => handleSaveToDrive(viewingDoc.docId, viewingDoc)}
+                      disabled={busyDocId === viewingDoc.docId}
+                      className="inline-flex items-center gap-1 rounded border border-sage/40 bg-sage/10 px-2.5 py-1 font-telemetry text-[11px] font-bold text-sage hover:bg-sage hover:text-shweta disabled:opacity-40"
+                    >
+                      <HardDrive className="h-3.5 w-3.5" />
+                      Save to Drive
+                    </button>
+                    <button
                       onClick={() => handleDownloadFull(viewingDoc.docId, viewingDoc)}
                       className="inline-flex items-center gap-1 rounded bg-masi px-3 py-1 font-telemetry text-[11px] font-bold text-shweta hover:bg-terracotta"
                     >
@@ -600,6 +629,11 @@ export const WarmMemoryModal: React.FC<WarmMemoryModalProps> = ({ onClose }) => 
                   </div>
                 </div>
 
+                {driveNotice && (
+                  <div className="rounded border border-sage/40 bg-sage/10 px-3 py-2 font-telemetry text-xs text-sage">
+                    {driveNotice}
+                  </div>
+                )}
                 <div className="rounded border border-rudraksha/20 bg-vibhuti/40 p-3">
                   <div className="flex flex-wrap items-center gap-2">
                     <h3 className="font-serif text-base font-bold text-masi">{viewingDoc.title}</h3>

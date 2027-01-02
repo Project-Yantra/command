@@ -41,6 +41,7 @@ import { PythonWorkerModal } from './components/PythonWorkerModal';
 import { GuardrailsModal } from './components/GuardrailsModal';
 import { AgentsModal } from './components/AgentsModal';
 import { ProfileModal } from './components/ProfileModal';
+import { DriveLibraryModal } from './components/DriveLibraryModal';
 import { getGuardrailsStatus } from './lib/guardrailsBridge';
 import { ArrowLeft, Lock, Package, RotateCcw } from 'lucide-react';
 
@@ -80,6 +81,7 @@ export default function App() {
   const [showPythonWorker, setShowPythonWorker] = useState(false);
   const [showAgents, setShowAgents] = useState(false);
   const [showProfile, setShowProfile] = useState(false);
+  const [showDriveLibrary, setShowDriveLibrary] = useState(() => new URLSearchParams(window.location.search).has('drive'));
   const [showGuardrails, setShowGuardrails] = useState(false);
   const [killSwitchActive, setKillSwitchActive] = useState(false);
 
@@ -908,6 +910,7 @@ export default function App() {
         onOpenLiveOps={() => setShowLiveOps((v) => !v)}
         onOpenRepoExplorer={() => setShowRepoExplorer(true)}
         onOpenWarmMemory={() => setShowWarmMemory(true)}
+        onOpenDriveLibrary={() => setShowDriveLibrary(true)}
         onOpenPythonWorker={() => setShowPythonWorker(true)}
         onOpenAgents={() => setShowAgents(true)}
         onOpenProfile={() => setShowProfile(true)}
@@ -1255,6 +1258,17 @@ export default function App() {
           onOpenPythonWorker={() => setShowPythonWorker(true)}
           killSwitchActive={killSwitchActive}
           projectSlugs={state.projects.map((p) => p.slug)}
+        />
+      )}
+
+      {showDriveLibrary && (
+        <DriveLibraryModal
+          onClose={() => {
+            setShowDriveLibrary(false);
+            if (window.location.search.includes('drive=')) {
+              window.history.replaceState({}, '', window.location.pathname);
+            }
+          }}
         />
       )}
 

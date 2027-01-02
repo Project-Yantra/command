@@ -12,7 +12,7 @@ const DIST_DIR = path.resolve(__dirname, '..', 'dist');
 
 const app = express();
 const PORT = parseInt(process.env.PORT || '8080', 10);
-const APP_VERSION = '3.4.1';
+const APP_VERSION = '3.5.0';
 const DEFAULT_HARNESS = 'antigravity';
 const ALLOWED_STATUSES = new Set(['queued', 'running', 'completed', 'failed']);
 
@@ -43,6 +43,13 @@ const HERMES_RUNS_COL = 'yantra_command_hermes_runs';
 const DEPLOYS_COL = 'yantra_command_deploys';
 const AGENTS_COL = 'yantra_command_agents';
 const PROFILES_COL = 'yantra_command_profiles';
+const DRIVE_TOKENS_COL = 'yantra_command_drive_tokens';
+const DRIVE_WORKSPACE_ROOT_ID = (process.env.YANTRA_DRIVE_WORKSPACE_ID || '1wih2A0SHkinnIU5ixDmuJDWqxwPSuS4Z').trim();
+const DRIVE_WORKING_ROOT_ID = (process.env.YANTRA_DRIVE_WORKING_ID || '11S29zpyKLwDLIx4F2YUjCv4ts6iEzGNM').trim();
+const GOOGLE_OAUTH_CLIENT_ID = (process.env.GOOGLE_OAUTH_CLIENT_ID || '').trim();
+const GOOGLE_OAUTH_CLIENT_SECRET = (process.env.GOOGLE_OAUTH_CLIENT_SECRET || '').trim();
+const GOOGLE_DRIVE_REFRESH_TOKEN = (process.env.GOOGLE_DRIVE_REFRESH_TOKEN || '').trim();
+const DRIVE_SCOPE = 'https://www.googleapis.com/auth/drive';
 const HERMES_JOB_NAME = (process.env.HERMES_JOB_NAME || 'yantra-hermes-runner').trim();
 const YANTRA_MCP_TOKEN = (process.env.YANTRA_MCP_TOKEN || '').trim();
 const WARM_MEMORY_DIM = 768;
@@ -2536,6 +2543,367 @@ app.get('/api/guardrails/audit', async (req, res) => {
   }
 });
 
+
+// ===========================================================================
+// v3.5.0 — Google Drive Artifact Library (OAuth 2.0 + Scoped Roots)
+// ===========================================================================
+function getPublicBaseUrl(req) {
+  const configured = (process.env.YANTRA_COMMAND_PUBLIC_URL || '').trim().replace(/\/+$/, '');
+  if (configured) return configured;
+  const proto = String(req.header('x-forwarded-proto') || req.protocol || 'https').split(',')[0].trim();
+  const host = String(req.header('x-forwarded-host') || req.get('host') || '').split(',')[0].trim();
+  return `${proto}://${host}`;
+}
+
+function getDriveRedirectUri(req) {
+  return `${getPublicBaseUrl(req)}/api/drive/oauth/callback`;
+}
+
+async function getStoredDriveTokenRecord(email) {
+  const profile = await resolveUserProfile(email);
+  const snap = await db.collection(DRIVE_TOKENS_COL).doc(profile.profileId).get();
+  if (snap.exists) {
+    return { profile, record: snap.data() || null };
+  }
+  return { profile, record: null };
+}
+
+async function refreshGoogleAccessToken(refreshToken) {
+  if (!GOOGLE_OAUTH_CLIENT_ID || !GOOGLE_OAUTH_CLIENT_SECRET) {
+    throw new Error('GOOGLE_OAUTH_CLIENT_ID and GOOGLE_OAUTH_CLIENT_SECRET must be set on Cloud Run.');
+  }
+  const params = new URLSearchParams({
+    client_id: GOOGLE_OAUTH_CLIENT_ID,
+    client_secret: GOOGLE_OAUTH_CLIENT_SECRET,
+    refresh_token: refreshToken,
+    grant_type: 'refresh_token',
+  });
+  const resp = await fetch('https://oauth2.googleapis.com/token', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: params.toString(),
+  });
+  const data = await resp.json();
+  if (!resp.ok || !data.access_token) {
+    throw new Error(data.error_description || data.error || `OAuth token refresh failed (${resp.status})`);
+  }
+  return {
+    accessToken: String(data.access_token),
+    expiresAt: Date.now() + Math.max(60, Number(data.expires_in || 3500) - 90) * 1000,
+  };
+}
+
+async function getValidDriveAccessToken(email) {
+  const { profile, record } = await getStoredDriveTokenRecord(email);
+  if (record && record.accessToken && Number(record.expiresAt || 0) > Date.now() + 30000) {
+    return record.accessToken;
+  }
+  const refreshToken = (record && record.refreshToken) || GOOGLE_DRIVE_REFRESH_TOKEN;
+  if (!refreshToken) {
+    throw new Error('Google Drive is not connected yet. Open Drive in Command and click Connect Google Drive.');
+  }
+  const refreshed = await refreshGoogleAccessToken(refreshToken);
+  await db.collection(DRIVE_TOKENS_COL).doc(profile.profileId).set(
+    {
+      profileId: profile.profileId,
+      ownerEmail: profile.loginEmail,
+      accessToken: refreshed.accessToken,
+      refreshToken,
+      expiresAt: refreshed.expiresAt,
+      updatedAt: new Date().toISOString(),
+    },
+    { merge: true }
+  );
+  return refreshed.accessToken;
+}
+
+function resolveDriveRootId(rootKey) {
+  return rootKey === 'working' ? DRIVE_WORKING_ROOT_ID : DRIVE_WORKSPACE_ROOT_ID;
+}
+
+async function listDriveFolderItems(accessToken, folderId, maxResults = 50) {
+  const safeId = String(folderId || '').replace(/[^a-zA-Z0-9_-]/g, '');
+  if (!safeId) throw new Error('Missing folderId');
+  const q = `'${safeId}' in parents and trashed = false`;
+  const qs = new URLSearchParams({
+    q,
+    pageSize: String(Math.min(100, Math.max(1, Number(maxResults) || 50))),
+    orderBy: 'folder,name',
+    fields: 'files(id,name,mimeType,size,modifiedTime,webViewLink)',
+    supportsAllDrives: 'true',
+    includeItemsFromAllDrives: 'true',
+  });
+  const resp = await fetch(`https://www.googleapis.com/drive/v3/files?${qs.toString()}`, {
+    headers: { Authorization: `Bearer ${accessToken}` },
+  });
+  const data = await resp.json();
+  if (!resp.ok) {
+    throw new Error(data?.error?.message || `Drive list failed (HTTP ${resp.status})`);
+  }
+  return (data.files || []).map((f) => ({
+    id: f.id,
+    name: f.name,
+    mimeType: f.mimeType,
+    isFolder: f.mimeType === 'application/vnd.google-apps.folder',
+    size: f.size ? Number(f.size) : null,
+    modifiedTime: f.modifiedTime || '',
+    webViewLink: f.webViewLink || `https://drive.google.com/file/d/${f.id}/view`,
+  }));
+}
+
+async function findOrCreateChildFolder(accessToken, parentId, folderName, createIfMissing = false) {
+  const cleanName = String(folderName || '').trim().replace(/'/g, "\\'");
+  if (!cleanName) return parentId;
+  const q = `'${parentId}' in parents and name = '${cleanName}' and mimeType = 'application/vnd.google-apps.folder' and trashed = false`;
+  const qs = new URLSearchParams({
+    q,
+    pageSize: '5',
+    fields: 'files(id,name)',
+    supportsAllDrives: 'true',
+    includeItemsFromAllDrives: 'true',
+  });
+  const resp = await fetch(`https://www.googleapis.com/drive/v3/files?${qs.toString()}`, {
+    headers: { Authorization: `Bearer ${accessToken}` },
+  });
+  const data = await resp.json();
+  if (!resp.ok) {
+    throw new Error(data?.error?.message || `Drive folder lookup failed (${resp.status})`);
+  }
+  if (Array.isArray(data.files) && data.files.length > 0) {
+    return data.files[0].id;
+  }
+  if (!createIfMissing) {
+    throw new Error(`Subfolder "${folderName}" not found in Google Drive.`);
+  }
+  const createResp = await fetch('https://www.googleapis.com/drive/v3/files?supportsAllDrives=true&fields=id,name', {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${accessToken}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({
+      name: folderName.trim(),
+      mimeType: 'application/vnd.google-apps.folder',
+      parents: [parentId],
+    }),
+  });
+  const created = await createResp.json();
+  if (!createResp.ok || !created.id) {
+    throw new Error(created?.error?.message || `Failed to create Drive folder "${folderName}"`);
+  }
+  return created.id;
+}
+
+async function resolveDriveSubpath(accessToken, rootId, subpath = '', createIfMissing = false) {
+  const parts = String(subpath || '')
+    .split('/')
+    .map((p) => p.trim())
+    .filter((p) => p && p !== '.' && p !== '..');
+  let currentId = rootId;
+  for (const segment of parts) {
+    currentId = await findOrCreateChildFolder(accessToken, currentId, segment, createIfMissing);
+  }
+  return currentId;
+}
+
+async function uploadTextFileToDrive(accessToken, folderId, filename, content, mimeType = 'text/markdown') {
+  const safeName = String(filename || 'deliverable.md').replace(/[\\/]/g, '-').trim() || 'deliverable.md';
+  const escaped = safeName.replace(/'/g, "\\'");
+  const q = `'${folderId}' in parents and name = '${escaped}' and trashed = false`;
+  const checkQs = new URLSearchParams({
+    q,
+    pageSize: '2',
+    fields: 'files(id,name,webViewLink)',
+    supportsAllDrives: 'true',
+    includeItemsFromAllDrives: 'true',
+  });
+  const checkResp = await fetch(`https://www.googleapis.com/drive/v3/files?${checkQs.toString()}`, {
+    headers: { Authorization: `Bearer ${accessToken}` },
+  });
+  const checkData = await checkResp.json();
+  const existingId = Array.isArray(checkData.files) && checkData.files.length > 0 ? checkData.files[0].id : null;
+
+  const boundary = `yantra_drive_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+  const metadata = existingId ? { name: safeName, mimeType } : { name: safeName, mimeType, parents: [folderId] };
+  const multipartBody =
+    `--${boundary}\r\n` +
+    `Content-Type: application/json; charset=UTF-8\r\n\r\n` +
+    `${JSON.stringify(metadata)}\r\n` +
+    `--${boundary}\r\n` +
+    `Content-Type: ${mimeType}; charset=UTF-8\r\n\r\n` +
+    `${String(content || '')}\r\n` +
+    `--${boundary}--`;
+
+  const uploadUrl = existingId
+    ? `https://www.googleapis.com/upload/drive/v3/files/${encodeURIComponent(existingId)}?uploadType=multipart&supportsAllDrives=true&fields=id,name,mimeType,modifiedTime,webViewLink`
+    : `https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&supportsAllDrives=true&fields=id,name,mimeType,modifiedTime,webViewLink`;
+
+  const uploadResp = await fetch(uploadUrl, {
+    method: existingId ? 'PATCH' : 'POST',
+    headers: {
+      Authorization: `Bearer ${accessToken}`,
+      'Content-Type': `multipart/related; boundary=${boundary}`,
+    },
+    body: multipartBody,
+  });
+  const uploaded = await uploadResp.json();
+  if (!uploadResp.ok || !uploaded.id) {
+    throw new Error(uploaded?.error?.message || `Drive upload failed (HTTP ${uploadResp.status})`);
+  }
+  return {
+    ok: true,
+    updated: Boolean(existingId),
+    id: uploaded.id,
+    name: uploaded.name,
+    mimeType: uploaded.mimeType,
+    modifiedTime: uploaded.modifiedTime || new Date().toISOString(),
+    webViewLink: uploaded.webViewLink || `https://drive.google.com/file/d/${uploaded.id}/view`,
+  };
+}
+
+app.get('/api/drive/status', async (req, res) => {
+  try {
+    const user = getIapUser(req);
+    const { record } = await getStoredDriveTokenRecord(user.email);
+    const oauthConfigured = Boolean(GOOGLE_OAUTH_CLIENT_ID && GOOGLE_OAUTH_CLIENT_SECRET);
+    const connected = Boolean((record && record.refreshToken) || GOOGLE_DRIVE_REFRESH_TOKEN);
+    res.json({
+      ok: true,
+      oauthConfigured,
+      connected,
+      connectedEmail: (record && record.ownerEmail) || (connected ? user.email : ''),
+      redirectUri: getDriveRedirectUri(req),
+      roots: {
+        workspace: { label: 'Sutra_Workspace', mode: 'read-write', configured: Boolean(DRIVE_WORKSPACE_ROOT_ID) },
+        working: { label: 'Sutra Projects Working Files', mode: 'read-only', configured: Boolean(DRIVE_WORKING_ROOT_ID) },
+      },
+    });
+  } catch (err) {
+    res.status(500).json({ error: 'Failed to inspect Drive status', detail: err.message });
+  }
+});
+
+app.get('/api/drive/auth-url', async (req, res) => {
+  try {
+    if (!GOOGLE_OAUTH_CLIENT_ID || !GOOGLE_OAUTH_CLIENT_SECRET) {
+      return res.status(400).json({
+        error: 'Google OAuth Client not configured',
+        detail: 'Add GOOGLE_OAUTH_CLIENT_ID and GOOGLE_OAUTH_CLIENT_SECRET to Cloud Run env vars first.',
+        redirectUri: getDriveRedirectUri(req),
+      });
+    }
+    const user = getIapUser(req);
+    const profile = await resolveUserProfile(user.email);
+    const state = Buffer.from(JSON.stringify({ profileId: profile.profileId, ts: Date.now() })).toString('base64url');
+    const qs = new URLSearchParams({
+      client_id: GOOGLE_OAUTH_CLIENT_ID,
+      redirect_uri: getDriveRedirectUri(req),
+      response_type: 'code',
+      scope: DRIVE_SCOPE,
+      access_type: 'offline',
+      prompt: 'consent',
+      include_granted_scopes: 'true',
+      state,
+    });
+    res.json({ ok: true, authUrl: `https://accounts.google.com/o/oauth2/v2/auth?${qs.toString()}` });
+  } catch (err) {
+    res.status(500).json({ error: 'Failed to build OAuth URL', detail: err.message });
+  }
+});
+
+app.get('/api/drive/oauth/callback', async (req, res) => {
+  try {
+    const code = String(req.query.code || '').trim();
+    const errParam = String(req.query.error || '').trim();
+    if (errParam) {
+      return res.redirect(`/?drive=error&reason=${encodeURIComponent(errParam)}`);
+    }
+    if (!code) {
+      return res.status(400).send('Missing OAuth authorization code.');
+    }
+    const user = getIapUser(req);
+    const profile = await resolveUserProfile(user.email);
+    const params = new URLSearchParams({
+      code,
+      client_id: GOOGLE_OAUTH_CLIENT_ID,
+      client_secret: GOOGLE_OAUTH_CLIENT_SECRET,
+      redirect_uri: getDriveRedirectUri(req),
+      grant_type: 'authorization_code',
+    });
+    const tokenResp = await fetch('https://oauth2.googleapis.com/token', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: params.toString(),
+    });
+    const tokenData = await tokenResp.json();
+    if (!tokenResp.ok || !tokenData.access_token) {
+      return res.redirect(`/?drive=error&reason=${encodeURIComponent(tokenData.error_description || tokenData.error || 'token_exchange_failed')}`);
+    }
+    const existingSnap = await db.collection(DRIVE_TOKENS_COL).doc(profile.profileId).get();
+    const prevRefresh = existingSnap.exists ? existingSnap.data()?.refreshToken : '';
+    const refreshToken = String(tokenData.refresh_token || prevRefresh || '');
+    await db.collection(DRIVE_TOKENS_COL).doc(profile.profileId).set(
+      {
+        profileId: profile.profileId,
+        ownerEmail: profile.loginEmail,
+        accessToken: String(tokenData.access_token),
+        refreshToken,
+        expiresAt: Date.now() + Math.max(60, Number(tokenData.expires_in || 3500) - 90) * 1000,
+        updatedAt: new Date().toISOString(),
+      },
+      { merge: true }
+    );
+    await logAuditEvent(user.email, 'DRIVE_OAUTH_CONNECTED', 'ALLOWED', `${profile.profileId}`);
+    return res.redirect('/?drive=connected');
+  } catch (err) {
+    return res.redirect(`/?drive=error&reason=${encodeURIComponent(err.message || 'callback_failed')}`);
+  }
+});
+
+app.post('/api/drive/disconnect', async (req, res) => {
+  try {
+    const user = getIapUser(req);
+    const profile = await resolveUserProfile(user.email);
+    await db.collection(DRIVE_TOKENS_COL).doc(profile.profileId).delete();
+    await logAuditEvent(user.email, 'DRIVE_DISCONNECTED', 'ALLOWED', profile.profileId);
+    res.json({ ok: true });
+  } catch (err) {
+    res.status(500).json({ error: 'Failed to disconnect Drive', detail: err.message });
+  }
+});
+
+app.get('/api/drive/list', async (req, res) => {
+  try {
+    const user = getIapUser(req);
+    const root = String(req.query.root || 'workspace') === 'working' ? 'working' : 'workspace';
+    const subpath = String(req.query.subpath || '').trim();
+    const explicitFolderId = String(req.query.folderId || '').trim();
+    const accessToken = await getValidDriveAccessToken(user.email);
+    const targetFolderId = explicitFolderId || (await resolveDriveSubpath(accessToken, resolveDriveRootId(root), subpath, false));
+    const items = await listDriveFolderItems(accessToken, targetFolderId, 50);
+    res.json({ ok: true, root, subpath, folderId: targetFolderId, count: items.length, items });
+  } catch (err) {
+    res.status(500).json({ error: 'Failed to list Drive folder', detail: err.message });
+  }
+});
+
+app.post('/api/drive/upload', async (req, res) => {
+  try {
+    const user = getIapUser(req);
+    const { subpath = '03_Artifacts_Library', filename = 'deliverable.md', content = '', mimeType = 'text/markdown' } = req.body || {};
+    if (!String(content || '').trim()) {
+      return res.status(400).json({ error: 'Missing content to upload' });
+    }
+    const accessToken = await getValidDriveAccessToken(user.email);
+    const targetFolderId = await resolveDriveSubpath(accessToken, DRIVE_WORKSPACE_ROOT_ID, subpath, true);
+    const uploaded = await uploadTextFileToDrive(accessToken, targetFolderId, filename, content, mimeType);
+    await logAuditEvent(user.email, 'DRIVE_UPLOAD', 'ALLOWED', `${subpath}/${uploaded.name}`);
+    res.json(uploaded);
+  } catch (err) {
+    res.status(500).json({ error: 'Failed to upload file to Drive', detail: err.message });
+  }
+});
+
 app.get('/api/profile', async (req, res) => {
   try {
     const user = getIapUser(req);
@@ -2791,6 +3159,8 @@ app.get('/api/mcp/tools', (req, res) => {
       { name: 'commit_to_agent_branch', description: 'Commit file to agent/* or night/* branch (secret-scanned, main hard-denied)' },
       { name: 'report_ticket_status', description: 'Update Hermes run status and NOTES.md parking summary' },
       { name: 'llm_complete', description: 'Brokered LLM completion via Ultra Bucket (Gemini) or OpenRouter (zero raw keys in Hermes)' },
+      { name: 'list_drive_folder', description: 'List files/folders inside Sutra_Workspace or read-only Working Files' },
+      { name: 'save_to_drive', description: 'Save Markdown/HTML/text artifact into Sutra_Workspace (read-only Working Files hard-denied)' },
     ],
   });
 });
@@ -2887,6 +3257,37 @@ app.post('/api/mcp/call', async (req, res) => {
         await logAuditEvent(auth.email, 'MCP_LLM_ULTRA', 'ALLOWED', `${model} (${text.length} chars)`);
         return res.json({ ok: true, bucket: 'ultra', model, text });
       }
+    }
+
+    if (tool === 'list_drive_folder') {
+      const root = args.root === 'working' ? 'working' : 'workspace';
+      const subpath = String(args.subpath || '').trim();
+      const accessToken = await getValidDriveAccessToken(auth.email);
+      const targetId = args.folderId
+        ? String(args.folderId).trim()
+        : await resolveDriveSubpath(accessToken, resolveDriveRootId(root), subpath, false);
+      const items = await listDriveFolderItems(accessToken, targetId, Number(args.limit || 50));
+      await logAuditEvent(auth.email, 'MCP_DRIVE_LIST', 'ALLOWED', `${root}/${subpath || '.'} (${items.length} items)`);
+      return res.json({ ok: true, root, subpath, count: items.length, items });
+    }
+
+    if (tool === 'save_to_drive') {
+      if (args.root === 'working') {
+        await logAuditEvent(auth.email, 'MCP_DRIVE_SAVE', 'BLOCKED', 'Write attempt to read-only Working Files');
+        return res.status(403).json({ ok: false, error: 'Guardrail: Working Files folder is strictly read-only.' });
+      }
+      const subpath = String(args.subpath || '03_Artifacts_Library').trim();
+      const filename = String(args.filename || 'deliverable.md').trim();
+      const content = String(args.content || '');
+      const mimeType = String(args.mimeType || 'text/markdown').trim();
+      if (!content.trim()) {
+        return res.status(400).json({ ok: false, error: 'Missing content for save_to_drive' });
+      }
+      const accessToken = await getValidDriveAccessToken(auth.email);
+      const targetId = await resolveDriveSubpath(accessToken, DRIVE_WORKSPACE_ROOT_ID, subpath, true);
+      const uploaded = await uploadTextFileToDrive(accessToken, targetId, filename, content, mimeType);
+      await logAuditEvent(auth.email, 'MCP_DRIVE_SAVE', 'ALLOWED', `${subpath}/${uploaded.name}`);
+      return res.json(uploaded);
     }
 
     if (tool === 'report_ticket_status') {
