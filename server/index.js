@@ -11,7 +11,7 @@ const DIST_DIR = path.resolve(__dirname, '..', 'dist');
 
 const app = express();
 const PORT = parseInt(process.env.PORT || '8080', 10);
-const APP_VERSION = '2.9.0';
+const APP_VERSION = '3.0.0';
 const DEFAULT_HARNESS = 'antigravity';
 const ALLOWED_STATUSES = new Set(['queued', 'running', 'completed', 'failed']);
 
@@ -38,6 +38,9 @@ const WARM_MEMORY_COL = 'yantra_command_warm_memory';
 const CONTROLS_COL = 'yantra_command_controls';
 const AUDIT_COL = 'yantra_command_audit_log';
 const TICKETS_COL = 'yantra_command_factory_tickets';
+const HERMES_RUNS_COL = 'yantra_command_hermes_runs';
+const HERMES_JOB_NAME = (process.env.HERMES_JOB_NAME || 'yantra-hermes-runner').trim();
+const YANTRA_MCP_TOKEN = (process.env.YANTRA_MCP_TOKEN || '').trim();
 const WARM_MEMORY_DIM = 768;
 const GEMINI_API_KEY = (process.env.GEMINI_API_KEY || '').trim();
 const GEMINI_MODEL = (process.env.GEMINI_MODEL || 'gemini-3.8-flash').trim();
@@ -2502,6 +2505,249 @@ Reply strictly starting with PASS or FAIL on line 1, followed by at most 5 conci
     res.json({ ok: true, verdict, model: GEMINI_MODEL, findings });
   } catch (err) {
     res.status(500).json({ error: 'Fresh reviewer failed', detail: err.message });
+  }
+});
+
+
+// ============================================================================
+// Stage 5B (v3.0.0): MCP Tool Bridge, Sandboxed Hermes Runner & Morning Report
+// ============================================================================
+
+async function triggerHermesCloudRunJob(runId, ticketId, projectSlug) {
+  const projectId = await resolveGcpProjectId();
+  if (!projectId) {
+    return { ok: false, executionName: null, notice: 'GCP_PROJECT_ID not resolved; run recorded in Firestore.' };
+  }
+  const token = await getGcpAccessToken();
+  const url = `https://run.googleapis.com/v2/projects/${encodeURIComponent(projectId)}/locations/${encodeURIComponent(CLOUD_RUN_REGION)}/jobs/${encodeURIComponent(HERMES_JOB_NAME)}:run`;
+
+  const res = await fetch(url, {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${token}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({
+      overrides: {
+        containerOverrides: [
+          {
+            env: [
+              { name: 'YANTRA_HERMES_RUN_ID', value: runId },
+              { name: 'YANTRA_TICKET_ID', value: ticketId },
+              { name: 'YANTRA_PROJECT', value: projectSlug },
+            ],
+          },
+        ],
+      },
+    }),
+  });
+  if (!res.ok) {
+    const errTxt = await res.text();
+    return {
+      ok: false,
+      executionName: null,
+      notice: `Hermes job "${HERMES_JOB_NAME}" not deployed yet or returned HTTP ${res.status}. Run queued in Firestore.`,
+      detail: errTxt.slice(0, 200),
+    };
+  }
+  const data = await res.json();
+  return { ok: true, executionName: data?.metadata?.name || data?.name || null };
+}
+
+function authorizeMcpRequest(req) {
+  const headerToken = String(req.header('x-yantra-mcp-token') || '').trim();
+  if (YANTRA_MCP_TOKEN && headerToken && headerToken === YANTRA_MCP_TOKEN) {
+    return { authorized: true, email: req.header('x-yantra-owner-email') || getIapUser(req).email };
+  }
+  const iapUser = getIapUser(req);
+  if (iapUser.authenticated) {
+    return { authorized: true, email: iapUser.email };
+  }
+  return { authorized: false, email: '' };
+}
+
+app.get('/api/mcp/tools', (req, res) => {
+  const auth = authorizeMcpRequest(req);
+  if (!auth.authorized) return res.status(401).json({ error: 'Unauthorized MCP request' });
+  res.json({
+    ok: true,
+    protocol: 'yantra-mcp-v1',
+    tools: [
+      { name: 'search_warm_memory', description: 'Semantic cosine recall over Firestore Warm Memory (read-only)' },
+      { name: 'save_warm_memory', description: 'Persist locked decisions/canons into Firestore Warm Memory' },
+      { name: 'commit_to_agent_branch', description: 'Commit file to agent/* or night/* branch (secret-scanned, main hard-denied)' },
+      { name: 'report_ticket_status', description: 'Update Hermes run status and NOTES.md parking summary' },
+    ],
+  });
+});
+
+app.post('/api/mcp/call', async (req, res) => {
+  try {
+    const auth = authorizeMcpRequest(req);
+    if (!auth.authorized) return res.status(401).json({ error: 'Unauthorized MCP request' });
+
+    const { tool = '', args = {} } = req.body || {};
+    const ctrl = await getUserControls(auth.email);
+    if (ctrl.stopAll && tool !== 'report_ticket_status') {
+      await logAuditEvent(auth.email, `MCP_${tool}`, 'BLOCKED', 'Kill switch active');
+      return res.status(423).json({ ok: false, error: 'Guardrail: STOP kill switch is active.' });
+    }
+
+    if (tool === 'search_warm_memory') {
+      const hits = await recallWarmMemoryForChat(auth.email, args.project || 'general', args.query || '', 5);
+      await logAuditEvent(auth.email, 'MCP_SEARCH_MEMORY', 'ALLOWED', `${args.project || 'general'} (${hits.length} hits)`);
+      return res.json({
+        ok: true,
+        results: hits.map((h) => ({ title: h.title, content: h.content, tags: h.tags || [] })),
+      });
+    }
+
+    if (tool === 'save_warm_memory') {
+      const saved = await saveWarmMemoryFromChat(auth.email, args.project || 'general', args.title || 'Hermes Note', args.content || '', args.tags || ['hermes']);
+      await logAuditEvent(auth.email, 'MCP_SAVE_MEMORY', 'ALLOWED', saved.title);
+      return res.json({ ok: true, ...saved });
+    }
+
+    if (tool === 'commit_to_agent_branch') {
+      const result = await commitFileToAgentBranch({
+        userEmail: auth.email,
+        repo: args.repo,
+        branch: args.branch,
+        path: args.path,
+        content: args.content,
+        message: args.message,
+      });
+      return res.json(result);
+    }
+
+    if (tool === 'report_ticket_status') {
+      const { runId = '', ticketId = '', status = 'completed', notes = '' } = args;
+      const now = new Date().toISOString();
+      if (runId) {
+        await db.collection(HERMES_RUNS_COL).doc(runId).set({ status, notes, updatedAt: now }, { merge: true });
+      }
+      if (ticketId) {
+        const mapped = status === 'parked' ? 'parked' : status === 'completed' ? 'passed' : 'running';
+        await db.collection(TICKETS_COL).doc(ticketId).set({ status: mapped, updatedAt: now }, { merge: true });
+      }
+      await logAuditEvent(auth.email, 'HERMES_REPORT', 'INFO', `${ticketId || runId} → ${status}`);
+      return res.json({ ok: true, runId, ticketId, status });
+    }
+
+    return res.status(400).json({ ok: false, error: `Unknown MCP tool: ${tool}` });
+  } catch (err) {
+    res.status(500).json({ ok: false, error: 'MCP call failed', detail: err.message });
+  }
+});
+
+app.get('/api/hermes/runs', async (req, res) => {
+  try {
+    const user = getIapUser(req);
+    const snap = await db.collection(HERMES_RUNS_COL).where('owner', '==', user.email).limit(30).get();
+    const runs = snap.docs
+      .map((d) => d.data())
+      .sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)));
+    res.json({
+      ok: true,
+      hermesJobName: HERMES_JOB_NAME,
+      mcpConfigured: Boolean(YANTRA_MCP_TOKEN),
+      runs,
+    });
+  } catch (err) {
+    res.status(500).json({ error: 'Failed to list Hermes runs', detail: err.message });
+  }
+});
+
+app.post('/api/hermes/run', async (req, res) => {
+  try {
+    const user = getIapUser(req);
+    const ctrl = await getUserControls(user.email);
+    if (ctrl.stopAll) {
+      await logAuditEvent(user.email, 'HERMES_DISPATCH', 'BLOCKED', 'Kill switch active');
+      return res.status(423).json({ error: 'Guardrail: STOP kill switch is active.' });
+    }
+    const { ticketId = '' } = req.body || {};
+    if (!ticketId) return res.status(400).json({ error: 'Missing ticketId' });
+
+    const tSnap = await db.collection(TICKETS_COL).doc(ticketId).get();
+    if (!tSnap.exists) return res.status(404).json({ error: `Ticket ${ticketId} not found` });
+    const ticket = tSnap.data();
+
+    const runId = `hrm_${Date.now().toString().slice(-6)}`;
+    const now = new Date().toISOString();
+    const trigger = await triggerHermesCloudRunJob(runId, ticketId, ticket.project || 'general');
+
+    const runDoc = {
+      runId,
+      owner: user.email,
+      ticketId,
+      project: ticket.project || 'general',
+      title: ticket.title || ticketId,
+      status: trigger.ok ? 'running' : 'queued',
+      notes: trigger.ok ? `Triggered Cloud Run Job ${HERMES_JOB_NAME}` : (trigger.notice || 'Queued in Firestore'),
+      executionName: trigger.executionName || null,
+      createdAt: now,
+      updatedAt: now,
+    };
+
+    await db.collection(HERMES_RUNS_COL).doc(runId).set(runDoc);
+    await db.collection(TICKETS_COL).doc(ticketId).set({ status: 'running', updatedAt: now }, { merge: true });
+    await logAuditEvent(user.email, 'HERMES_DISPATCH', 'ALLOWED', `${runId} for ${ticketId}`);
+
+    res.status(202).json({ ok: true, run: runDoc, notice: trigger.notice });
+  } catch (err) {
+    res.status(500).json({ error: 'Failed to dispatch Hermes run', detail: err.message });
+  }
+});
+
+app.post('/api/factory/morning-report', async (req, res) => {
+  try {
+    const user = getIapUser(req);
+    const [tSnap, hSnap, wSnap, aSnap] = await Promise.all([
+      db.collection(TICKETS_COL).where('owner', '==', user.email).limit(40).get(),
+      db.collection(HERMES_RUNS_COL).where('owner', '==', user.email).limit(30).get(),
+      db.collection(WORKER_JOBS_COL).where('owner', '==', user.email).limit(30).get(),
+      db.collection(AUDIT_COL).where('owner', '==', user.email).limit(40).get(),
+    ]);
+
+    const tickets = tSnap.docs.map((d) => d.data());
+    const runs = hSnap.docs.map((d) => d.data());
+    const workers = wSnap.docs.map((d) => d.data());
+    const audits = aSnap.docs.map((d) => d.data());
+
+    const parked = tickets.filter((t) => t.status === 'parked');
+    const passed = tickets.filter((t) => t.status === 'passed');
+    const blocked = audits.filter((a) => a.status === 'BLOCKED');
+
+    const lines = [
+      `YANTRA COMMAND MORNING REPORT (${new Date().toISOString().slice(0, 10)})`,
+      `1) PARKED DECISIONS (${parked.length}):`,
+      ...(parked.length > 0
+        ? parked.slice(0, 5).map((p) => `   - ${p.ticketId} [${p.project}]: ${p.title} (check NOTES.md)`)
+        : ['   - None parked.']),
+      `2) READY TICKETS & ARTIFACTS (${passed.length} passed, ${workers.length} worker jobs):`,
+      ...(passed.length > 0
+        ? passed.slice(0, 5).map((p) => `   - ${p.ticketId} [${p.project}]: ${p.title}`)
+        : ['   - No passed factory tickets yet.']),
+      `3) HERMES RUNS & GUARDRAILS:`,
+      `   - Hermes Runs: ${runs.length} | Worker Jobs: ${workers.length} | Guardrail Blocks: ${blocked.length}`,
+      `   - Totals: ${tickets.length} tickets tracked in Firestore ledger.`,
+    ].slice(0, 25);
+
+    res.json({
+      ok: true,
+      generatedAt: new Date().toISOString(),
+      reportText: lines.join('\n'),
+      stats: {
+        ticketsTotal: tickets.length,
+        parkedCount: parked.length,
+        hermesRuns: runs.length,
+        workerJobs: workers.length,
+        blockedEvents: blocked.length,
+      },
+    });
+  } catch (err) {
+    res.status(500).json({ error: 'Morning report failed', detail: err.message });
   }
 });
 

@@ -126,3 +126,53 @@ export function runFreshReviewer(params: {
     body: JSON.stringify(params),
   });
 }
+
+export interface HermesRunSummary {
+  runId: string;
+  ticketId: string;
+  project: string;
+  title: string;
+  status: 'queued' | 'running' | 'completed' | 'parked' | 'failed';
+  notes: string;
+  executionName: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface MorningReportResponse {
+  ok: boolean;
+  generatedAt: string;
+  reportText: string;
+  stats: {
+    ticketsTotal: number;
+    parkedCount: number;
+    hermesRuns: number;
+    workerJobs: number;
+    blockedEvents: number;
+  };
+}
+
+export function dispatchHermesRun(ticketId: string): Promise<{
+  ok: boolean;
+  run: HermesRunSummary;
+  notice?: string;
+}> {
+  return guardrailsFetch('/api/hermes/run', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ ticketId }),
+  });
+}
+
+export function listHermesRuns(): Promise<{
+  ok: boolean;
+  hermesJobName: string;
+  mcpConfigured: boolean;
+  runs: HermesRunSummary[];
+}> {
+  return guardrailsFetch('/api/hermes/runs', { method: 'GET' });
+}
+
+export function generateMorningReport(): Promise<MorningReportResponse> {
+  return guardrailsFetch('/api/factory/morning-report', { method: 'POST' });
+}

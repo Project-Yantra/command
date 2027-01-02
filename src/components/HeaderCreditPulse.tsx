@@ -18,7 +18,7 @@ import {
   ShieldCheck,
 } from 'lucide-react';
 
-const PLATFORM_BADGE = 'v2.9.0 • STAGE 5A';
+const PLATFORM_BADGE = 'v3.0.0 • STAGE 5B';
 
 interface HeaderCreditPulseProps {
   mudra: MudraState;

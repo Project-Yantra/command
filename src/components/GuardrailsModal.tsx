@@ -2,12 +2,17 @@ import React, { useEffect, useState } from 'react';
 import {
   AuditLogEntry,
   createFactoryTicket,
+  dispatchHermesRun,
   FactoryTicket,
   FreshReviewResult,
+  generateMorningReport,
   getGuardrailsStatus,
   GuardrailsStatus,
+  HermesRunSummary,
   listAuditLog,
   listFactoryTickets,
+  listHermesRuns,
+  MorningReportResponse,
   runFreshReviewer,
   toggleKillSwitch,
   ToolPolicyConfig,
@@ -23,6 +28,8 @@ import {
   ScrollText,
   ShieldAlert,
   ShieldCheck,
+  Bot,
+  Sunrise,
   X,
 } from 'lucide-react';
 
@@ -31,7 +38,7 @@ interface GuardrailsModalProps {
   onKillSwitchChanged: (stopped: boolean) => void;
 }
 
-type GuardrailsTab = 'CONTROLS' | 'TICKETS' | 'REVIEWER' | 'AUDIT';
+type GuardrailsTab = 'CONTROLS' | 'TICKETS' | 'HERMES' | 'REVIEWER' | 'AUDIT';
 
 export const GuardrailsModal: React.FC<GuardrailsModalProps> = ({
   onClose,
@@ -61,19 +68,32 @@ export const GuardrailsModal: React.FC<GuardrailsModalProps> = ({
   // Audit state
   const [auditEntries, setAuditEntries] = useState<AuditLogEntry[]>([]);
 
+  // Stage 5B: Hermes & Morning Report state
+  const [hermesRuns, setHermesRuns] = useState<HermesRunSummary[]>([]);
+  const [hermesJobName, setHermesJobName] = useState('yantra-hermes-runner');
+  const [mcpConfigured, setMcpConfigured] = useState(false);
+  const [dispatchingTicketId, setDispatchingTicketId] = useState<string | null>(null);
+  const [hermesNotice, setHermesNotice] = useState<string | null>(null);
+  const [morningReport, setMorningReport] = useState<MorningReportResponse | null>(null);
+  const [loadingReport, setLoadingReport] = useState(false);
+
   const loadAll = async () => {
     setLoading(true);
     setError(null);
     try {
-      const [st, tRes, aRes] = await Promise.all([
+      const [st, tRes, aRes, hRes] = await Promise.all([
         getGuardrailsStatus(),
         listFactoryTickets(),
         listAuditLog(),
+        listHermesRuns(),
       ]);
       setStatus(st);
       onKillSwitchChanged(st.stopAll);
       setTickets(tRes.tickets || []);
       setAuditEntries(aRes.entries || []);
+      setHermesRuns(hRes.runs || []);
+      setHermesJobName(hRes.hermesJobName || 'yantra-hermes-runner');
+      setMcpConfigured(Boolean(hRes.mcpConfigured));
     } catch (e: unknown) {
       setError(e instanceof Error ? e.message : 'Failed to load guardrails');
     } finally {
@@ -145,6 +165,37 @@ export const GuardrailsModal: React.FC<GuardrailsModalProps> = ({
     }
   };
 
+  const handleDispatchHermes = async (ticketId: string) => {
+    setDispatchingTicketId(ticketId);
+    setError(null);
+    setHermesNotice(null);
+    try {
+      const res = await dispatchHermesRun(ticketId);
+      setHermesNotice(res.notice || `Dispatched ${ticketId} → ${res.run.runId} (${res.run.status})`);
+      const [hRes, aRes] = await Promise.all([listHermesRuns(), listAuditLog()]);
+      setHermesRuns(hRes.runs || []);
+      setAuditEntries(aRes.entries || []);
+      setTab('HERMES');
+    } catch (e: unknown) {
+      setError(e instanceof Error ? e.message : 'Hermes dispatch failed');
+    } finally {
+      setDispatchingTicketId(null);
+    }
+  };
+
+  const handleGenerateReport = async () => {
+    setLoadingReport(true);
+    setError(null);
+    try {
+      const rep = await generateMorningReport();
+      setMorningReport(rep);
+    } catch (e: unknown) {
+      setError(e instanceof Error ? e.message : 'Morning report failed');
+    } finally {
+      setLoadingReport(false);
+    }
+  };
+
   const handleRunReview = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!revTicket.trim() || !revDiff.trim()) {
@@ -212,6 +263,7 @@ export const GuardrailsModal: React.FC<GuardrailsModalProps> = ({
             [
               { id: 'CONTROLS', label: 'Kill Switch & Policy' },
               { id: 'TICKETS', label: `4-Field Tickets (${tickets.length})` },
+              { id: 'HERMES', label: `Hermes & Night (${hermesRuns.length})` },
               { id: 'REVIEWER', label: 'Fresh Reviewer' },
               { id: 'AUDIT', label: `Audit Log (${auditEntries.length})` },
             ] as Array<{ id: GuardrailsTab; label: string }>
@@ -423,6 +475,100 @@ export const GuardrailsModal: React.FC<GuardrailsModalProps> = ({
                         <div><strong>Constraints:</strong> {t.constraints}</div>
                         <div><strong>Verify:</strong> <code>{t.verify}</code> • <strong>Budget:</strong> {t.budget}</div>
                       </div>
+                      <div className="mt-2 flex justify-end">
+                        <button
+                          type="button"
+                          disabled={dispatchingTicketId === t.ticketId || Boolean(status?.stopAll)}
+                          onClick={() => handleDispatchHermes(t.ticketId)}
+                          className="inline-flex items-center gap-1 rounded bg-masi px-2.5 py-1 font-telemetry text-[10px] font-bold uppercase text-shweta hover:bg-terracotta disabled:opacity-50"
+                        >
+                          {dispatchingTicketId === t.ticketId ? (
+                            <Loader2 className="h-3 w-3 animate-spin" />
+                          ) : (
+                            <Bot className="h-3 w-3" />
+                          )}
+                          Dispatch to Hermes
+                        </button>
+                      </div>
+                    </div>
+                  ))
+                )}
+              </div>
+            </div>
+          )}
+
+          {tab === 'HERMES' && (
+            <div className="space-y-4">
+              <div className="rounded border border-sage/35 bg-sage/5 p-3 text-xs text-masi">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="inline-flex items-center gap-1.5 font-bold">
+                    <Bot className="h-4 w-4 text-sage" />
+                    Sandboxed Hermes Runner ({hermesJobName})
+                  </span>
+                  <span className="rounded bg-shweta px-2 py-0.5 font-telemetry text-[10px] text-rudraksha">
+                    MCP Bridge: {mcpConfigured ? 'TOKEN ARMED' : 'SET YANTRA_MCP_TOKEN'}
+                  </span>
+                </div>
+                <p className="mt-1 text-rudraksha">
+                  Executes validated 4-Field Tickets inside an isolated Cloud Run Job with zero raw secrets. Reads Warm Memory and commits to <code>agent/*</code> branches strictly through Command&apos;s MCP Bridge.
+                </p>
+              </div>
+
+              {hermesNotice && (
+                <div className="rounded border border-sage/40 bg-sage/10 px-3 py-2 font-telemetry text-xs text-sage">
+                  {hermesNotice}
+                </div>
+              )}
+
+              {/* Morning Report Generator */}
+              <div className="rounded border border-rudraksha/20 bg-vibhuti/40 p-3 space-y-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-1.5 font-telemetry text-xs font-bold uppercase text-masi">
+                    <Sunrise className="h-4 w-4 text-terracotta" />
+                    Ledger Morning Report (Max 25 Lines)
+                  </div>
+                  <button
+                    type="button"
+                    disabled={loadingReport}
+                    onClick={handleGenerateReport}
+                    className="inline-flex items-center gap-1.5 rounded bg-masi px-3 py-1.5 font-telemetry text-[11px] font-bold uppercase text-shweta hover:bg-terracotta disabled:opacity-50"
+                  >
+                    {loadingReport && <Loader2 className="h-3 w-3 animate-spin" />}
+                    Generate Report
+                  </button>
+                </div>
+                {morningReport && (
+                  <pre className="overflow-x-auto whitespace-pre-wrap rounded border border-rudraksha/20 bg-shweta p-3 font-telemetry text-[11px] text-masi">
+                    {morningReport.reportText}
+                  </pre>
+                )}
+              </div>
+
+              {/* Hermes Runs List */}
+              <div className="space-y-2">
+                <div className="font-telemetry text-xs font-bold uppercase text-rudraksha">
+                  Recent Hermes Executions
+                </div>
+                {hermesRuns.length === 0 ? (
+                  <p className="py-4 text-center font-telemetry text-xs text-rudraksha">
+                    No Hermes runs yet. Create a 4-Field Ticket and tap &ldquo;Dispatch to Hermes&rdquo;.
+                  </p>
+                ) : (
+                  hermesRuns.map((r) => (
+                    <div
+                      key={r.runId}
+                      className="rounded border border-rudraksha/20 bg-shweta p-3 font-telemetry text-[11px]"
+                    >
+                      <div className="flex items-center justify-between">
+                        <span className="font-bold text-masi">
+                          {r.runId} • {r.ticketId} ({r.project})
+                        </span>
+                        <span className="rounded bg-vibhuti px-2 py-0.5 text-[10px] uppercase text-rudraksha">
+                          {r.status}
+                        </span>
+                      </div>
+                      <div className="mt-1 text-rudraksha">{r.title}</div>
+                      {r.notes && <div className="mt-1 text-[10px] text-masi">{r.notes}</div>}
                     </div>
                   ))
                 )}
