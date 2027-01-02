@@ -25,6 +25,8 @@ import {
   pruneHermesRuns,
   registerAgent,
   RegisteredAgent,
+  getMudraQuotas,
+  MudraQuotasResponse,
   triggerCloudDeploy,
 } from '../lib/guardrailsBridge';
 import {
@@ -102,6 +104,10 @@ export const AgentsModal: React.FC<AgentsModalProps> = ({
   // 1-Tap Deploy + In-App Log Viewer & Self-Heal (v3.2.1)
   const [deploys, setDeploys] = useState<CloudDeployRecord[]>([]);
   const [deployingTarget, setDeployingTarget] = useState<DeployTarget | null>(null);
+  const [mudraQuotas, setMudraQuotas] = useState<MudraQuotasResponse | null>(null);
+  useEffect(() => {
+    getMudraQuotas().then((res) => { if (res?.ok) setMudraQuotas(res); }).catch(() => {});
+  }, []);
   const [autoHealEnabled, setAutoHealEnabled] = useState(false);
   const [activeLogBuild, setActiveLogBuild] = useState<CloudDeployRecord | null>(null);
   const [logData, setLogData] = useState<DeployLogsResponse | null>(null);
@@ -1070,6 +1076,42 @@ export const AgentsModal: React.FC<AgentsModalProps> = ({
                   >
                     {deployingTarget === 'python-worker' || isTargetActive('python-worker') ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <RefreshCw className="h-3.5 w-3.5" />}
                     {isTargetActive('python-worker') ? 'Build In Progress' : 'Deploy Worker'}
+                  </button>
+                </div>
+
+                <div className="flex flex-col justify-between rounded border border-rudraksha/20 bg-shweta p-3">
+                  <div>
+                    <div className="font-telemetry text-xs font-bold text-masi">4. Claude SDK Runner</div>
+                    <p className="mt-1 text-[11px] text-rudraksha">
+                      Deploys <code>yantra-claude-runner</code> (Claude Pro OAuth Maker/Checker).
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={deployingTarget !== null || killSwitchActive || isTargetActive('claude-runner')}
+                    onClick={() => handleTriggerDeploy('claude-runner')}
+                    className="mt-3 inline-flex w-full items-center justify-center gap-1.5 rounded bg-masi px-3 py-2 font-telemetry text-[11px] font-bold uppercase text-shweta hover:bg-terracotta disabled:opacity-50"
+                  >
+                    {deployingTarget === 'claude-runner' || isTargetActive('claude-runner') ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Bot className="h-3.5 w-3.5" />}
+                    {isTargetActive('claude-runner') ? 'Build In Progress' : 'Deploy Claude SDK'}
+                  </button>
+                </div>
+
+                <div className="flex flex-col justify-between rounded border border-rudraksha/20 bg-shweta p-3">
+                  <div>
+                    <div className="font-telemetry text-xs font-bold text-masi">5. Goose Runner</div>
+                    <p className="mt-1 text-[11px] text-rudraksha">
+                      Deploys <code>yantra-goose-runner</code> (AAIF Goose via OpenRouter).
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={deployingTarget !== null || killSwitchActive || isTargetActive('goose-runner')}
+                    onClick={() => handleTriggerDeploy('goose-runner')}
+                    className="mt-3 inline-flex w-full items-center justify-center gap-1.5 rounded bg-masi px-3 py-2 font-telemetry text-[11px] font-bold uppercase text-shweta hover:bg-terracotta disabled:opacity-50"
+                  >
+                    {deployingTarget === 'goose-runner' || isTargetActive('goose-runner') ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Bot className="h-3.5 w-3.5" />}
+                    {isTargetActive('goose-runner') ? 'Build In Progress' : 'Deploy Goose'}
                   </button>
                 </div>
               </div>

@@ -88,7 +88,7 @@ export interface MorningReportResponse {
   };
 }
 
-export type DeployTarget = 'command' | 'hermes' | 'python-worker';
+export type DeployTarget = 'command' | 'hermes' | 'python-worker' | 'claude-runner' | 'goose-runner';
 
 export interface CloudDeployRecord {
   buildId: string;
@@ -416,4 +416,21 @@ export function updateUserProfile(
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(updates),
   });
+}
+
+export interface MudraQuotasResponse {
+  ok: boolean;
+  generatedAt: string;
+  subscriptions: {
+    googleUltra: { label: string; runs5h: number; runs7d: number; windowNote: string };
+    claudePro: { label: string; runs5h: number; runs7d: number; windowNote: string };
+  };
+  apis: {
+    geminiApi: { label: string; configured: boolean; runs7d: number };
+    openrouter: { label: string; configured: boolean; runs7d: number };
+  };
+}
+
+export function getMudraQuotas(): Promise<MudraQuotasResponse> {
+  return controlFetch('/api/mudra/quotas', { method: 'GET' });
 }

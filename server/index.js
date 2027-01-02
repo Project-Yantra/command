@@ -12,7 +12,7 @@ const DIST_DIR = path.resolve(__dirname, '..', 'dist');
 
 const app = express();
 const PORT = parseInt(process.env.PORT || '8080', 10);
-const APP_VERSION = '3.6.0';
+const APP_VERSION = '3.7.0';
 const DEFAULT_HARNESS = 'antigravity';
 const ALLOWED_STATUSES = new Set(['queued', 'running', 'completed', 'failed']);
 
@@ -51,6 +51,8 @@ const GOOGLE_OAUTH_CLIENT_SECRET = (process.env.GOOGLE_OAUTH_CLIENT_SECRET || ''
 const GOOGLE_DRIVE_REFRESH_TOKEN = (process.env.GOOGLE_DRIVE_REFRESH_TOKEN || '').trim();
 const DRIVE_SCOPE = 'https://www.googleapis.com/auth/drive';
 const HERMES_JOB_NAME = (process.env.HERMES_JOB_NAME || 'yantra-hermes-runner').trim();
+const CLAUDE_RUNNER_JOB_NAME = (process.env.CLAUDE_RUNNER_JOB_NAME || 'yantra-claude-runner').trim();
+const GOOSE_RUNNER_JOB_NAME = (process.env.GOOSE_RUNNER_JOB_NAME || 'yantra-goose-runner').trim();
 const YANTRA_MCP_TOKEN = (process.env.YANTRA_MCP_TOKEN || '').trim();
 const WARM_MEMORY_DIM = 768;
 const GEMINI_API_KEY = (process.env.GEMINI_API_KEY || '').trim();
@@ -1658,22 +1660,7 @@ const CHAT_TOOLS = [
           required: ['title', 'content'],
         },
       },
-      {
-        name: 'run_python_worker',
-        description:
-          'Dispatch a Python 3.12 script to the background Cloud Run job (yantra-python-worker, 2 GiB RAM, 60-min timeout) to generate HTML bundles, ZIPs, DOCX, PDFs, or run data tasks. Scripts must write output files into os.environ["YANTRA_OUTPUT_DIR"].',
-        parameters: {
-          type: 'OBJECT',
-          properties: {
-            title: { type: 'STRING', description: 'Short title for the background job' },
-            script: {
-              type: 'STRING',
-              description: 'Complete Python 3.12 script writing artifacts to os.environ["YANTRA_OUTPUT_DIR"]',
-            },
-          },
-          required: ['title', 'script'],
-        },
-      },
+
       {
         name: 'commit_to_branch',
         description:
@@ -2138,7 +2125,7 @@ Operating Style:
   * HERMES_AUTONOMOUS: multi-step background ticket execution, Drive CMS publishing, or agent/* PR commits
 - When the user asks to draft/create a ticket or confirms they are ready to execute, call create_ticket_draft so an editable 4-Field Draft card appears in chat for review and approval (never auto-run).
 - Proactively call save_warm_memory when decisions/canons are locked.
-- Proactively call run_python_worker for HTML/ZIP/DOCX/PDF builds (write files to os.environ["YANTRA_OUTPUT_DIR"]).
+- Python Worker (DOCX/PDF/XLSX/ZIP) and Coding Sub-Agents (Claude SDK / Goose) are orchestrated exclusively via Chief Hermes — use create_ticket_draft so the user approves before dispatch.
 - When asked to commit code/docs to GitHub, call commit_to_branch using an agent/* branch (never main).
 
 Recalled Warm Memory:
@@ -3324,6 +3311,8 @@ app.get('/api/mcp/tools', (req, res) => {
       { name: 'llm_complete', description: 'Brokered LLM completion via Ultra Bucket (Gemini) or OpenRouter (zero raw keys in Hermes)' },
       { name: 'list_drive_folder', description: 'List files/folders inside Sutra_Workspace or read-only Working Files' },
       { name: 'save_to_drive', description: 'Save Markdown/HTML/text artifact into Sutra_Workspace (read-only Working Files hard-denied)' },
+      { name: 'run_python_worker', description: 'Chief Hermes only: dispatch stateless document/rendering script to yantra-python-worker' },
+      { name: 'dispatch_sub_agent', description: 'Chief Hermes only: delegate Maker or Checker task to claude-runner (Claude Pro SDK) or goose-runner (AAIF Goose)' },
     ],
   });
 });
@@ -3451,6 +3440,47 @@ app.post('/api/mcp/call', async (req, res) => {
       const uploaded = await uploadTextFileToDrive(accessToken, targetId, filename, content, mimeType);
       await logAuditEvent(auth.email, 'MCP_DRIVE_SAVE', 'ALLOWED', `${subpath}/${uploaded.name}`);
       return res.json(uploaded);
+    }
+
+    if (tool === 'run_python_worker') {
+      const title = String(args.title || 'Hermes Document Build').trim();
+      const script = String(args.script || '').trim();
+      const project = String(args.project || 'general').trim();
+      if (!script) return res.status(400).json({ ok: false, error: 'Missing script for run_python_worker' });
+      const workerRes = await dispatchWorkerFromChat(auth.email, project, title, script);
+      await logAuditEvent(auth.email, 'MCP_PYTHON_WORKER', workerRes.ok ? 'ALLOWED' : 'FAILED', `${workerRes.jobId}: ${title}`);
+      return res.json(workerRes);
+    }
+
+    if (tool === 'dispatch_sub_agent') {
+      const runner = String(args.runner || 'claude-runner').trim();
+      const role = args.role === 'checker' ? 'checker' : 'maker';
+      const parentRunId = String(args.parentRunId || '').trim();
+      const ticketId = String(args.ticketId || '').trim();
+      const prompt = String(args.prompt || '').trim();
+      if (!['claude-runner', 'goose-runner'].includes(runner)) {
+        return res.status(400).json({ ok: false, error: 'runner must be claude-runner or goose-runner' });
+      }
+      if (!prompt) {
+        return res.status(400).json({ ok: false, error: 'Missing prompt for dispatch_sub_agent' });
+      }
+      const subRunId = `SUB-${Date.now().toString().slice(-6)}`;
+      const now = new Date().toISOString();
+      await db.collection(HERMES_RUNS_COL).doc(subRunId).set({
+        runId: subRunId,
+        parentRunId,
+        ticketId,
+        owner: auth.email,
+        runner,
+        role,
+        bucket: runner === 'claude-runner' ? 'claude_pro' : 'openrouter',
+        status: 'queued',
+        notes: `Dispatched by Chief Hermes (${role.toUpperCase()})`,
+        createdAt: now,
+        updatedAt: now,
+      });
+      await logAuditEvent(auth.email, `MCP_SUBAGENT_${runner.toUpperCase()}`, 'ALLOWED', `${subRunId} (${role}) for ${ticketId || parentRunId}`);
+      return res.json({ ok: true, subRunId, runner, role, status: 'queued' });
     }
 
     if (tool === 'report_ticket_status') {
@@ -3620,6 +3650,67 @@ app.post('/api/factory/morning-report', async (req, res) => {
 // Stage 5B (v3.1.0): 1-Tap Google Cloud Build Deployments (Zero Cloud Shell)
 // ============================================================================
 
+app.get('/api/mudra/quotas', async (req, res) => {
+  try {
+    const user = getIapUser(req);
+    const nowMs = Date.now();
+    const fiveHoursAgo = nowMs - 5 * 60 * 60 * 1000;
+    const sevenDaysAgo = nowMs - 7 * 24 * 60 * 60 * 1000;
+
+    const runsSnap = await db.collection(HERMES_RUNS_COL).where('owner', '==', user.email).limit(100).get();
+    const runs = runsSnap.docs.map((d) => d.data());
+
+    const tally = (predicate) => {
+      let runs5h = 0;
+      let runs7d = 0;
+      for (const r of runs) {
+        if (!predicate(r)) continue;
+        const ts = Date.parse(r.createdAt || r.updatedAt || '') || 0;
+        if (ts >= fiveHoursAgo) runs5h += 1;
+        if (ts >= sevenDaysAgo) runs7d += 1;
+      }
+      return { runs5h, runs7d };
+    };
+
+    const ultraStats = tally((r) => !r.bucket || r.bucket === 'ultra' || r.providerBucket === 'ultra');
+    const claudeStats = tally((r) => r.bucket === 'claude_pro' || r.runner === 'claude-runner');
+    const openrouterStats = tally((r) => r.bucket === 'openrouter' || r.providerBucket === 'openrouter' || r.runner === 'goose-runner');
+
+    res.json({
+      ok: true,
+      generatedAt: new Date().toISOString(),
+      subscriptions: {
+        googleUltra: {
+          label: 'Google AI Ultra (Agy / Gemini)',
+          runs5h: ultraStats.runs5h,
+          runs7d: ultraStats.runs7d,
+          windowNote: 'Rolling 5h + 7d Command burn (no dollar bill)',
+        },
+        claudePro: {
+          label: 'Claude Pro (Agent SDK OAuth)',
+          runs5h: claudeStats.runs5h,
+          runs7d: claudeStats.runs7d,
+          windowNote: 'Rolling 5h + 7d Command burn (OAuth subscription)',
+        },
+      },
+      apis: {
+        geminiApi: {
+          label: 'Gemini Direct API',
+          configured: Boolean(GEMINI_API_KEY),
+          runs7d: ultraStats.runs7d,
+        },
+        openrouter: {
+          label: 'OpenRouter / Goose Pool',
+          configured: Boolean(process.env.OPENROUTER_API_KEY),
+          runs7d: openrouterStats.runs7d,
+        },
+      },
+    });
+  } catch (err) {
+    res.status(500).json({ error: 'Failed to load Mudra quotas', detail: err.message });
+  }
+});
+
 app.get('/api/deploy/list', async (req, res) => {
   try {
     const user = getIapUser(req);
@@ -3764,8 +3855,8 @@ app.post('/api/deploy/trigger', async (req, res) => {
     const target = String(req.body?.target || 'command').trim();
     const branch = sanitizeRepoSlug(req.body?.branch, GITHUB_DEFAULT_BRANCH);
     const pruneOldImages = req.body?.pruneOldImages !== false;
-    if (!['command', 'hermes', 'python-worker'].includes(target)) {
-      return res.status(400).json({ error: 'Invalid deploy target. Expected command, hermes, or python-worker.' });
+    if (!['command', 'hermes', 'python-worker', 'claude-runner', 'goose-runner'].includes(target)) {
+      return res.status(400).json({ error: 'Invalid deploy target. Expected command, hermes, python-worker, claude-runner, or goose-runner.' });
     }
 
     const projectId = await resolveGcpProjectId();
@@ -3868,6 +3959,44 @@ app.post('/api/deploy/trigger', async (req, res) => {
         },
       ];
       notice = 'Triggered Cloud Build: auto-arming YANTRA_MCP_TOKEN + deploying yantra-hermes-runner Cloud Run Job.';
+    } else if (target === 'claude-runner') {
+      const mcpToken = YANTRA_MCP_TOKEN || '';
+      steps = [
+        {
+          name: 'gcr.io/cloud-builders/git',
+          entrypoint: 'bash',
+          args: ['-c', cloneScript],
+        },
+        {
+          name: 'gcr.io/google.com/cloudsdktool/cloud-sdk:slim',
+          entrypoint: 'bash',
+          args: [
+            '-c',
+            `COMMAND_URL=$$(gcloud run services describe yantra-command --region ${CLOUD_RUN_REGION} --format='value(status.url)') && ` +
+            `gcloud run jobs deploy ${CLAUDE_RUNNER_JOB_NAME} --source /workspace/repo/claude-runner --region ${CLOUD_RUN_REGION} --memory 2Gi --task-timeout 3600 --update-env-vars YANTRA_COMMAND_URL="$$COMMAND_URL",YANTRA_MCP_TOKEN="${mcpToken}" --quiet`,
+          ],
+        },
+      ];
+      notice = `Triggered Cloud Build: deploying ${CLAUDE_RUNNER_JOB_NAME} (Claude Pro Agent SDK Runner).`;
+    } else if (target === 'goose-runner') {
+      const mcpToken = YANTRA_MCP_TOKEN || '';
+      steps = [
+        {
+          name: 'gcr.io/cloud-builders/git',
+          entrypoint: 'bash',
+          args: ['-c', cloneScript],
+        },
+        {
+          name: 'gcr.io/google.com/cloudsdktool/cloud-sdk:slim',
+          entrypoint: 'bash',
+          args: [
+            '-c',
+            `COMMAND_URL=$$(gcloud run services describe yantra-command --region ${CLOUD_RUN_REGION} --format='value(status.url)') && ` +
+            `gcloud run jobs deploy ${GOOSE_RUNNER_JOB_NAME} --source /workspace/repo/goose-runner --region ${CLOUD_RUN_REGION} --memory 2Gi --task-timeout 3600 --update-env-vars YANTRA_COMMAND_URL="$$COMMAND_URL",YANTRA_MCP_TOKEN="${mcpToken}" --quiet`,
+          ],
+        },
+      ];
+      notice = `Triggered Cloud Build: deploying ${GOOSE_RUNNER_JOB_NAME} (AAIF Goose Autonomous Runner).`;
     } else {
       steps = [
         {
@@ -3888,7 +4017,7 @@ app.post('/api/deploy/trigger', async (req, res) => {
     }
 
     if (pruneOldImages) {
-      const imagePkg = target === 'command' ? 'yantra-command' : target === 'hermes' ? HERMES_JOB_NAME : WORKER_JOB_NAME;
+      const imagePkg = target === 'command' ? 'yantra-command' : target === 'hermes' ? HERMES_JOB_NAME : target === 'claude-runner' ? CLAUDE_RUNNER_JOB_NAME : target === 'goose-runner' ? GOOSE_RUNNER_JOB_NAME : WORKER_JOB_NAME;
       const imagePath = `${CLOUD_RUN_REGION}-docker.pkg.dev/${projectId}/cloud-run-source-deploy/${imagePkg}`;
       steps.push({
         name: 'gcr.io/google.com/cloudsdktool/cloud-sdk:slim',
