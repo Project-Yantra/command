@@ -12,7 +12,7 @@ const DIST_DIR = path.resolve(__dirname, '..', 'dist');
 
 const app = express();
 const PORT = parseInt(process.env.PORT || '8080', 10);
-const APP_VERSION = '3.3.0';
+const APP_VERSION = '3.3.1';
 const DEFAULT_HARNESS = 'antigravity';
 const ALLOWED_STATUSES = new Set(['queued', 'running', 'completed', 'failed']);
 
@@ -2716,9 +2716,10 @@ app.post('/api/mcp/call', async (req, res) => {
 app.get('/api/hermes/runs', async (req, res) => {
   try {
     const user = getIapUser(req);
-    const snap = await db.collection(HERMES_RUNS_COL).where('owner', '==', user.email).limit(30).get();
+    const snap = await db.collection(HERMES_RUNS_COL).where('owner', '==', user.email).limit(50).get();
     const runs = snap.docs
       .map((d) => d.data())
+      .filter((r) => !r.archived)
       .sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)));
     res.json({
       ok: true,
@@ -2728,6 +2729,34 @@ app.get('/api/hermes/runs', async (req, res) => {
     });
   } catch (err) {
     res.status(500).json({ error: 'Failed to list Hermes runs', detail: err.message });
+  }
+});
+
+app.post('/api/hermes/runs/prune', async (req, res) => {
+  try {
+    const user = getIapUser(req);
+    const mode = String(req.body?.mode || 'finished').trim();
+    const runId = String(req.body?.runId || '').trim();
+    const now = new Date().toISOString();
+
+    if (mode === 'single' && runId) {
+      await db.collection(HERMES_RUNS_COL).doc(runId).set({ archived: true, archivedAt: now }, { merge: true });
+      return res.json({ ok: true, prunedCount: 1 });
+    }
+
+    const snap = await db.collection(HERMES_RUNS_COL).where('owner', '==', user.email).limit(100).get();
+    const toArchive = snap.docs.filter((d) => {
+      const data = d.data();
+      if (data.archived) return false;
+      const st = String(data.status || '').toLowerCase();
+      return st !== 'running';
+    });
+    await Promise.all(
+      toArchive.map((d) => d.ref.set({ archived: true, archivedAt: now }, { merge: true }))
+    );
+    res.json({ ok: true, prunedCount: toArchive.length });
+  } catch (err) {
+    res.status(500).json({ error: 'Failed to prune Hermes runs', detail: err.message });
   }
 });
 
@@ -2832,13 +2861,42 @@ app.post('/api/factory/morning-report', async (req, res) => {
 app.get('/api/deploy/list', async (req, res) => {
   try {
     const user = getIapUser(req);
-    const snap = await db.collection(DEPLOYS_COL).where('owner', '==', user.email).limit(20).get();
+    const snap = await db.collection(DEPLOYS_COL).where('owner', '==', user.email).limit(50).get();
     const deploys = snap.docs
       .map((d) => d.data())
+      .filter((d) => !d.archived)
       .sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)));
     res.json({ ok: true, deploys });
   } catch (err) {
     res.status(500).json({ error: 'Failed to list deploys', detail: err.message });
+  }
+});
+
+app.post('/api/deploy/prune', async (req, res) => {
+  try {
+    const user = getIapUser(req);
+    const mode = String(req.body?.mode || 'finished').trim();
+    const buildId = String(req.body?.buildId || '').trim();
+    const now = new Date().toISOString();
+
+    if (mode === 'single' && buildId) {
+      await db.collection(DEPLOYS_COL).doc(buildId).set({ archived: true, archivedAt: now }, { merge: true });
+      return res.json({ ok: true, prunedCount: 1 });
+    }
+
+    const snap = await db.collection(DEPLOYS_COL).where('owner', '==', user.email).limit(100).get();
+    const toArchive = snap.docs.filter((d) => {
+      const data = d.data();
+      if (data.archived) return false;
+      const st = String(data.status || '').toUpperCase();
+      return !['QUEUED', 'WORKING'].includes(st);
+    });
+    await Promise.all(
+      toArchive.map((d) => d.ref.set({ archived: true, archivedAt: now }, { merge: true }))
+    );
+    res.json({ ok: true, prunedCount: toArchive.length });
+  } catch (err) {
+    res.status(500).json({ error: 'Failed to prune deploy records', detail: err.message });
   }
 });
 
@@ -2886,6 +2944,42 @@ app.post('/api/deploy/trigger', async (req, res) => {
     }
     const ghToken = getGitHubToken();
     const accessToken = await getGcpAccessToken();
+
+    // Duplicate-Fire Lock: prevent accidental re-trigger while same target is QUEUED or WORKING
+    try {
+      const activeSnap = await db.collection(DEPLOYS_COL).where('owner', '==', user.email).limit(30).get();
+      const candidates = activeSnap.docs
+        .map((d) => d.data())
+        .filter((d) => !d.archived && d.target === target && ['QUEUED', 'WORKING'].includes(String(d.status || '').toUpperCase()));
+      for (const c of candidates) {
+        let liveStatus = String(c.status || '').toUpperCase();
+        try {
+          const checkUrl = `https://cloudbuild.googleapis.com/v1/projects/${encodeURIComponent(projectId)}/builds/${encodeURIComponent(c.buildId)}`;
+          const checkRes = await fetch(checkUrl, { headers: { Authorization: `Bearer ${accessToken}` } });
+          if (checkRes.ok) {
+            const checkData = await checkRes.json();
+            liveStatus = String(checkData.status || liveStatus).toUpperCase();
+            if (liveStatus !== String(c.status || '').toUpperCase()) {
+              await db.collection(DEPLOYS_COL).doc(c.buildId).set(
+                { status: liveStatus, logUrl: checkData.logUrl || c.logUrl || '', updatedAt: new Date().toISOString() },
+                { merge: true }
+              );
+            }
+          }
+        } catch {
+          // keep stored status if live check fails
+        }
+        if (['QUEUED', 'WORKING'].includes(liveStatus)) {
+          await logAuditEvent(user.email, 'CLOUD_DEPLOY', 'BLOCKED', `Duplicate-fire lock active for ${target} (${c.buildId})`);
+          return res.status(409).json({
+            error: `Deploy already ${liveStatus} for ${target.toUpperCase()} (${String(c.buildId).slice(0, 8)}). Wait for it to finish before triggering another.`,
+          });
+        }
+      }
+    } catch {
+      // non-fatal guard check
+    }
+
     const repoSlug = `${GITHUB_DEFAULT_OWNER}/${GITHUB_DEFAULT_REPO}`;
     const cloneScript = ghToken
       ? `git clone --depth 1 --branch ${branch} "https://x-access-token:${ghToken}@github.com/${repoSlug}.git" /workspace/repo`
@@ -3142,11 +3236,17 @@ app.get('/api/deploy/logs/:buildId', async (req, res) => {
     let status = 'UNKNOWN';
     let logUrl = '';
     let logsBucket = '';
+    let stepSummary = '';
     if (cbRes.ok) {
       const cbData = await cbRes.json();
       status = cbData.status || status;
       logUrl = cbData.logUrl || '';
       logsBucket = cbData.logsBucket || '';
+      if (Array.isArray(cbData.steps) && cbData.steps.length > 0) {
+        stepSummary = cbData.steps
+          .map((s, idx) => `Step #${idx} (${s.name || 'step'}): ${s.status || 'PENDING'}`)
+          .join('\n');
+      }
       await db.collection(DEPLOYS_COL).doc(buildId).set({ status, logUrl, updatedAt: new Date().toISOString() }, { merge: true });
     }
 
@@ -3208,6 +3308,7 @@ app.get('/api/deploy/logs/:buildId', async (req, res) => {
       source,
       lineCount: logLines.length,
       logs: combinedLogs,
+      stepSummary,
     });
   } catch (err) {
     res.status(500).json({ error: 'Failed to fetch build logs', detail: err.message });

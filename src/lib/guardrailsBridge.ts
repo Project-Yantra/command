@@ -107,6 +107,7 @@ export interface DeployLogsResponse {
   source: 'cloud-logging' | 'gcs-bucket' | 'empty';
   lineCount: number;
   logs: string;
+  stepSummary?: string;
 }
 
 export interface DeploySuggestedFix {
@@ -338,6 +339,28 @@ export function applyDeployFixAndRerun(params: {
   notice?: string;
 }> {
   return controlFetch('/api/deploy/apply-fix', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(params),
+  });
+}
+
+export function pruneCloudDeploys(params: {
+  mode: 'finished' | 'single';
+  buildId?: string;
+}): Promise<{ ok: boolean; prunedCount: number }> {
+  return controlFetch('/api/deploy/prune', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(params),
+  });
+}
+
+export function pruneHermesRuns(params: {
+  mode: 'finished' | 'single';
+  runId?: string;
+}): Promise<{ ok: boolean; prunedCount: number }> {
+  return controlFetch('/api/hermes/runs/prune', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(params),

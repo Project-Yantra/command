@@ -19,6 +19,8 @@ import {
   listHermesRuns,
   listRegisteredAgents,
   MorningReportResponse,
+  pruneCloudDeploys,
+  pruneHermesRuns,
   registerAgent,
   RegisteredAgent,
   triggerCloudDeploy,
@@ -36,6 +38,7 @@ import {
   Terminal,
   Copy,
   Check,
+  Trash2,
   Wrench,
   X,
 } from 'lucide-react';
@@ -77,6 +80,10 @@ export const AgentsModal: React.FC<AgentsModalProps> = ({
   const [tBudget, setTBudget] = useState('30 min, 3 tries, max 500 lines');
   const [tBucket, setTBucket] = useState<'ultra' | 'openrouter'>('ultra');
   const [pruneOldImages, setPruneOldImages] = useState(true);
+  const [showAllDeploys, setShowAllDeploys] = useState(false);
+  const [showAllRuns, setShowAllRuns] = useState(false);
+  const [pruningDeploys, setPruningDeploys] = useState(false);
+  const [pruningRuns, setPruningRuns] = useState(false);
   const [savingTicket, setSavingTicket] = useState(false);
 
   // Runs & Morning Report
@@ -253,6 +260,47 @@ export const AgentsModal: React.FC<AgentsModalProps> = ({
       setLoadingLogs(false);
     }
   };
+
+  const handlePruneDeploys = async (mode: 'finished' | 'single', buildId?: string) => {
+    setPruningDeploys(true);
+    setError(null);
+    try {
+      const res = await pruneCloudDeploys({ mode, buildId });
+      if (activeLogBuild && (mode === 'finished' || activeLogBuild.buildId === buildId)) {
+        setActiveLogBuild(null);
+        setLogData(null);
+      }
+      const dRes = await listCloudDeploys();
+      setDeploys(dRes.deploys || []);
+      if (mode === 'finished') {
+        setNotice(res.prunedCount > 0 ? `Archived ${res.prunedCount} finished deploy record(s).` : 'No finished deploy records to archive.');
+      }
+    } catch (e: unknown) {
+      setError(e instanceof Error ? e.message : 'Failed to prune deploy records');
+    } finally {
+      setPruningDeploys(false);
+    }
+  };
+
+  const handlePruneRuns = async (mode: 'finished' | 'single', runId?: string) => {
+    setPruningRuns(true);
+    setError(null);
+    try {
+      const res = await pruneHermesRuns({ mode, runId });
+      const rRes = await listHermesRuns();
+      setHermesRuns(rRes.runs || []);
+      if (mode === 'finished') {
+        setNotice(res.prunedCount > 0 ? `Archived ${res.prunedCount} finished run(s).` : 'No finished runs to archive.');
+      }
+    } catch (e: unknown) {
+      setError(e instanceof Error ? e.message : 'Failed to prune runs');
+    } finally {
+      setPruningRuns(false);
+    }
+  };
+
+  const isTargetActive = (target: DeployTarget) =>
+    deploys.some((d) => d.target === target && ['QUEUED', 'WORKING'].includes(String(d.status || '').toUpperCase()));
 
   const handleCopyLogs = async () => {
     if (!logData?.logs) return;
@@ -776,26 +824,60 @@ export const AgentsModal: React.FC<AgentsModalProps> = ({
               </div>
 
               <div className="space-y-2">
-                <div className="font-telemetry text-xs font-bold uppercase text-rudraksha">
-                  Recent Agent Runs
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="font-telemetry text-xs font-bold uppercase text-rudraksha">
+                    Recent Agent Runs ({hermesRuns.length})
+                  </div>
+                  {hermesRuns.length > 0 && (
+                    <div className="flex items-center gap-2">
+                      {hermesRuns.length > 5 && (
+                        <button
+                          type="button"
+                          onClick={() => setShowAllRuns((v) => !v)}
+                          className="font-telemetry text-[10px] font-bold text-sage hover:underline"
+                        >
+                          {showAllRuns ? 'Show latest 5' : `Show all (${hermesRuns.length})`}
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        disabled={pruningRuns}
+                        onClick={() => handlePruneRuns('finished')}
+                        className="inline-flex items-center gap-1 rounded border border-rudraksha/25 bg-shweta px-2 py-0.5 font-telemetry text-[10px] font-bold text-rudraksha hover:border-terracotta hover:text-terracotta disabled:opacity-50"
+                      >
+                        <Trash2 className="h-3 w-3" />
+                        Prune Finished
+                      </button>
+                    </div>
+                  )}
                 </div>
                 {hermesRuns.length === 0 ? (
                   <p className="py-4 text-center font-telemetry text-xs text-rudraksha">
                     No runs yet. Queue a ticket and tap &ldquo;Dispatch to Hermes&rdquo;.
                   </p>
                 ) : (
-                  hermesRuns.map((r) => (
+                  (showAllRuns ? hermesRuns : hermesRuns.slice(0, 5)).map((r) => (
                     <div
                       key={r.runId}
                       className="rounded border border-rudraksha/20 bg-shweta p-3 font-telemetry text-[11px]"
                     >
-                      <div className="flex items-center justify-between">
+                      <div className="flex items-center justify-between gap-2">
                         <span className="font-bold text-masi">
                           {r.runId} • {r.ticketId} ({r.project})
                         </span>
-                        <span className="rounded bg-vibhuti px-2 py-0.5 text-[10px] uppercase text-rudraksha">
-                          {r.status}
-                        </span>
+                        <div className="flex items-center gap-1.5">
+                          <span className="rounded bg-vibhuti px-2 py-0.5 text-[10px] uppercase text-rudraksha">
+                            {r.status}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => handlePruneRuns('single', r.runId)}
+                            title="Archive / dismiss this run"
+                            className="rounded p-0.5 text-rudraksha/70 hover:bg-vibhuti hover:text-terracotta"
+                          >
+                            <X className="h-3 w-3" />
+                          </button>
+                        </div>
                       </div>
                       <div className="mt-1 text-rudraksha">{r.title}</div>
                       {r.notes && <div className="mt-1 text-[10px] text-masi">{r.notes}</div>}
@@ -848,12 +930,12 @@ export const AgentsModal: React.FC<AgentsModalProps> = ({
                   </div>
                   <button
                     type="button"
-                    disabled={deployingTarget !== null || killSwitchActive}
+                    disabled={deployingTarget !== null || killSwitchActive || isTargetActive('command')}
                     onClick={() => handleTriggerDeploy('command')}
                     className="mt-3 inline-flex w-full items-center justify-center gap-1.5 rounded bg-masi px-3 py-2 font-telemetry text-[11px] font-bold uppercase text-shweta hover:bg-terracotta disabled:opacity-50"
                   >
-                    {deployingTarget === 'command' ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Rocket className="h-3.5 w-3.5" />}
-                    Deploy Command
+                    {deployingTarget === 'command' || isTargetActive('command') ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Rocket className="h-3.5 w-3.5" />}
+                    {isTargetActive('command') ? 'Build In Progress' : 'Deploy Command'}
                   </button>
                 </div>
 
@@ -866,12 +948,12 @@ export const AgentsModal: React.FC<AgentsModalProps> = ({
                   </div>
                   <button
                     type="button"
-                    disabled={deployingTarget !== null || killSwitchActive}
+                    disabled={deployingTarget !== null || killSwitchActive || isTargetActive('hermes')}
                     onClick={() => handleTriggerDeploy('hermes')}
                     className="mt-3 inline-flex w-full items-center justify-center gap-1.5 rounded bg-masi px-3 py-2 font-telemetry text-[11px] font-bold uppercase text-shweta hover:bg-terracotta disabled:opacity-50"
                   >
-                    {deployingTarget === 'hermes' ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Bot className="h-3.5 w-3.5" />}
-                    Deploy Hermes
+                    {deployingTarget === 'hermes' || isTargetActive('hermes') ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Bot className="h-3.5 w-3.5" />}
+                    {isTargetActive('hermes') ? 'Build In Progress' : 'Deploy Hermes'}
                   </button>
                 </div>
 
@@ -884,71 +966,17 @@ export const AgentsModal: React.FC<AgentsModalProps> = ({
                   </div>
                   <button
                     type="button"
-                    disabled={deployingTarget !== null || killSwitchActive}
+                    disabled={deployingTarget !== null || killSwitchActive || isTargetActive('python-worker')}
                     onClick={() => handleTriggerDeploy('python-worker')}
                     className="mt-3 inline-flex w-full items-center justify-center gap-1.5 rounded border border-rudraksha/30 bg-vibhuti px-3 py-2 font-telemetry text-[11px] font-bold uppercase text-masi hover:border-terracotta disabled:opacity-50"
                   >
-                    {deployingTarget === 'python-worker' ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <RefreshCw className="h-3.5 w-3.5" />}
-                    Deploy Worker
+                    {deployingTarget === 'python-worker' || isTargetActive('python-worker') ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <RefreshCw className="h-3.5 w-3.5" />}
+                    {isTargetActive('python-worker') ? 'Build In Progress' : 'Deploy Worker'}
                   </button>
                 </div>
               </div>
 
-              <div className="space-y-2">
-                <div className="font-telemetry text-xs font-bold uppercase text-rudraksha">
-                  Recent Cloud Build Deployments
-                </div>
-                {deploys.length === 0 ? (
-                  <p className="py-4 text-center font-telemetry text-xs text-rudraksha">
-                    No Cloud Build deploys triggered yet.
-                  </p>
-                ) : (
-                  deploys.map((d) => (
-                    <div
-                      key={d.buildId}
-                      className="flex flex-wrap items-center justify-between gap-2 rounded border border-rudraksha/20 bg-shweta px-3 py-2 font-telemetry text-[11px]"
-                    >
-                      <div>
-                        <span className="font-bold uppercase text-masi">{d.target}</span>
-                        <span className="ml-2 text-rudraksha">({d.branch})</span>
-                        <span className="ml-2 rounded bg-vibhuti px-1.5 py-0.5 text-[10px] font-bold text-masi">
-                          {d.status}
-                        </span>
-                      </div>
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        <button
-                          type="button"
-                          onClick={() => handleViewBuildLogs(d)}
-                          className="inline-flex items-center gap-1 rounded bg-masi px-2 py-0.5 text-[10px] font-bold text-shweta hover:bg-terracotta"
-                        >
-                          <Terminal className="h-3 w-3" />
-                          View Log
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => handleRefreshBuildStatus(d.buildId)}
-                          className="rounded border border-rudraksha/25 px-2 py-0.5 text-[10px] text-masi hover:border-sage"
-                        >
-                          Status
-                        </button>
-                        {d.logUrl && (
-                          <a
-                            href={d.logUrl}
-                            target="_blank"
-                            rel="noreferrer"
-                            className="inline-flex items-center gap-1 text-[10px] font-bold text-sage hover:underline"
-                            title="Open in GCP Console"
-                          >
-                            GCP <ExternalLink className="h-3 w-3" />
-                          </a>
-                        )}
-                      </div>
-                    </div>
-                  ))
-                )}
-              </div>
-
-              {/* In-App Build Log Viewer, Copy & Diagnose/Fix Panel */}
+              {/* In-App Build Log Viewer (Pinned Above List for Immediate Visibility) */}
               {activeLogBuild && (
                 <div className="rounded-lg border border-rudraksha/30 bg-vibhuti/60 p-3 space-y-2.5">
                   <div className="flex flex-wrap items-center justify-between gap-2">
@@ -962,6 +990,15 @@ export const AgentsModal: React.FC<AgentsModalProps> = ({
                       )}
                     </div>
                     <div className="flex flex-wrap items-center gap-1.5">
+                      <button
+                        type="button"
+                        disabled={loadingLogs}
+                        onClick={() => handleViewBuildLogs(activeLogBuild)}
+                        className="inline-flex items-center gap-1 rounded border border-rudraksha/25 bg-shweta px-2.5 py-1 font-telemetry text-[10px] font-bold text-masi hover:border-sage disabled:opacity-50"
+                      >
+                        <RefreshCw className={`h-3 w-3 ${loadingLogs ? 'animate-spin' : ''}`} />
+                        Refresh Log
+                      </button>
                       <button
                         type="button"
                         disabled={!logData?.logs}
@@ -997,11 +1034,14 @@ export const AgentsModal: React.FC<AgentsModalProps> = ({
                   {loadingLogs ? (
                     <div className="flex items-center gap-2 py-4 font-telemetry text-xs text-rudraksha">
                       <Loader2 className="h-4 w-4 animate-spin" />
-                      Fetching logs from Google Cloud Logging...
+                      Fetching live status and logs from Google Cloud Build...
                     </div>
                   ) : (
                     <pre className="max-h-60 overflow-auto whitespace-pre-wrap rounded border border-rudraksha/20 bg-masi p-3 font-telemetry text-[11px] text-shweta">
-                      {logData?.logs || 'No log lines returned yet. Tap View Log again in a few seconds.'}
+                      {logData?.logs ||
+                        (logData?.stepSummary
+                          ? `[Build ${logData.status} — streaming logs not yet flushed to GCS]\n\n${logData.stepSummary}\n\nTap "Refresh Log" in 10–15 seconds for full output.`
+                          : `Build status: ${logData?.status || activeLogBuild.status}. No log lines returned yet—tap "Refresh Log" in a few seconds.`)}
                     </pre>
                   )}
 
@@ -1052,6 +1092,97 @@ export const AgentsModal: React.FC<AgentsModalProps> = ({
                   )}
                 </div>
               )}
+
+              <div className="space-y-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="font-telemetry text-xs font-bold uppercase text-rudraksha">
+                    Recent Cloud Build Deployments ({deploys.length})
+                  </div>
+                  {deploys.length > 0 && (
+                    <div className="flex items-center gap-2">
+                      {deploys.length > 5 && (
+                        <button
+                          type="button"
+                          onClick={() => setShowAllDeploys((v) => !v)}
+                          className="font-telemetry text-[10px] font-bold text-sage hover:underline"
+                        >
+                          {showAllDeploys ? 'Show latest 5' : `Show all (${deploys.length})`}
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        disabled={pruningDeploys}
+                        onClick={() => handlePruneDeploys('finished')}
+                        className="inline-flex items-center gap-1 rounded border border-rudraksha/25 bg-shweta px-2 py-0.5 font-telemetry text-[10px] font-bold text-rudraksha hover:border-terracotta hover:text-terracotta disabled:opacity-50"
+                      >
+                        <Trash2 className="h-3 w-3" />
+                        Prune Finished
+                      </button>
+                    </div>
+                  )}
+                </div>
+                {deploys.length === 0 ? (
+                  <p className="py-4 text-center font-telemetry text-xs text-rudraksha">
+                    No Cloud Build deploys triggered yet.
+                  </p>
+                ) : (
+                  (showAllDeploys ? deploys : deploys.slice(0, 5)).map((d) => {
+                    const isActive = ['QUEUED', 'WORKING'].includes(String(d.status || '').toUpperCase());
+                    return (
+                      <div
+                        key={d.buildId}
+                        className="flex flex-wrap items-center justify-between gap-2 rounded border border-rudraksha/20 bg-shweta px-3 py-2 font-telemetry text-[11px]"
+                      >
+                        <div>
+                          <span className="font-bold uppercase text-masi">{d.target}</span>
+                          <span className="ml-2 text-rudraksha">({d.branch})</span>
+                          <span className="ml-2 rounded bg-vibhuti px-1.5 py-0.5 text-[10px] font-bold text-masi">
+                            {d.status}
+                          </span>
+                        </div>
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => handleViewBuildLogs(d)}
+                            className="inline-flex items-center gap-1 rounded bg-masi px-2 py-0.5 text-[10px] font-bold text-shweta hover:bg-terracotta"
+                          >
+                            <Terminal className="h-3 w-3" />
+                            View Log
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleRefreshBuildStatus(d.buildId)}
+                            className="rounded border border-rudraksha/25 px-2 py-0.5 text-[10px] text-masi hover:border-sage"
+                          >
+                            Status
+                          </button>
+                          {d.logUrl && (
+                            <a
+                              href={d.logUrl}
+                              target="_blank"
+                              rel="noreferrer"
+                              className="inline-flex items-center gap-1 text-[10px] font-bold text-sage hover:underline"
+                              title="Open in GCP Console"
+                            >
+                              GCP <ExternalLink className="h-3 w-3" />
+                            </a>
+                          )}
+                          {!isActive && (
+                            <button
+                              type="button"
+                              onClick={() => handlePruneDeploys('single', d.buildId)}
+                              title="Archive / dismiss this deploy"
+                              className="rounded p-0.5 text-rudraksha/70 hover:bg-vibhuti hover:text-terracotta"
+                            >
+                              <X className="h-3 w-3" />
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })
+                )}
+              </div>
             </div>
           )}
         </div>

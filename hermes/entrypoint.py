@@ -1,6 +1,7 @@
 import json
 import os
 import sys
+import urllib.error
 import urllib.parse
 import urllib.request
 from datetime import datetime, timezone
@@ -13,20 +14,22 @@ PROJECT_SLUG = os.environ.get("YANTRA_PROJECT", "general").strip()
 PROVIDER_BUCKET = os.environ.get("YANTRA_PROVIDER_BUCKET", "ultra").strip()
 
 
-def fetch_oidc_token(audience: str) -> str:
-    """Fetch a Google-signed OIDC ID token from the Cloud Run metadata server."""
-    if not audience:
-        return ""
+def fetch_iap_access_token() -> str:
+    """Fetch a Google OAuth 2.0 access token (openid + userinfo.email) for Cloud Run IAP."""
+    scopes = urllib.parse.quote(
+        "openid,https://www.googleapis.com/auth/userinfo.email", safe=","
+    )
     meta_url = (
         "http://metadata.google.internal/computeMetadata/v1/instance/"
-        f"service-accounts/default/identity?audience={urllib.parse.quote(audience, safe='')}"
+        f"service-accounts/default/token?scopes={scopes}"
     )
     try:
         req = urllib.request.Request(meta_url, headers={"Metadata-Flavor": "Google"})
         with urllib.request.urlopen(req, timeout=10) as resp:
-            return resp.read().decode("utf-8").strip()
+            payload = json.loads(resp.read().decode("utf-8"))
+            return str(payload.get("access_token", "")).strip()
     except Exception as exc:
-        print(f"[Hermes Runner] Warning: could not fetch OIDC token from metadata server: {exc}")
+        print(f"[Hermes Runner] Warning: could not fetch OAuth access token from metadata server: {exc}")
         return ""
 
 
@@ -37,21 +40,30 @@ def mcp_call(tool_name: str, args: dict) -> dict:
         "Content-Type": "application/json",
         "X-Yantra-MCP-Token": MCP_TOKEN,
     }
-    oidc_token = fetch_oidc_token(COMMAND_URL)
-    if oidc_token:
-        headers["Authorization"] = f"Bearer {oidc_token}"
+    access_token = fetch_iap_access_token()
+    if access_token:
+        headers["Authorization"] = f"Bearer {access_token}"
     req = urllib.request.Request(
         f"{COMMAND_URL}/api/mcp/call",
         data=json.dumps({"tool": tool_name, "args": args}).encode("utf-8"),
         headers=headers,
         method="POST",
     )
-    with urllib.request.urlopen(req, timeout=45) as resp:
-        return json.loads(resp.read().decode("utf-8"))
+    try:
+        with urllib.request.urlopen(req, timeout=45) as resp:
+            return json.loads(resp.read().decode("utf-8"))
+    except urllib.error.HTTPError as err:
+        body = ""
+        try:
+            body = err.read().decode("utf-8", errors="replace")[:300]
+        except Exception:
+            pass
+        print(f"[Hermes Runner] MCP HTTP {err.code} on {tool_name}: {body}")
+        raise
 
 
 def main():
-    print(f"[Hermes Runner] Starting run={RUN_ID} ticket={TICKET_ID} project={PROJECT_SLUG} at {datetime.now(timezone.utc).isoformat()}")
+    print(f"[Hermes Runner] Starting run={RUN_ID} ticket={TICKET_ID} project={PROJECT_SLUG} bucket={PROVIDER_BUCKET} at {datetime.now(timezone.utc).isoformat()}")
     if not TICKET_ID:
         print("[Hermes Runner] No YANTRA_TICKET_ID supplied; exiting cleanly.")
         sys.exit(0)
