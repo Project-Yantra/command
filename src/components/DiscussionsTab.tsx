@@ -38,6 +38,7 @@ interface DiscussionsTabProps {
   onSendMessage: (threadId: string, text: string, attachments: ChatAttachment[]) => void;
   onLogToRegister: (thread: DiscussionThread, text: string) => void;
   onAppendToSummary: (text: string) => void;
+  onLoadDraftToJobSheet: (draft: TicketDraft) => void;
 }
 
 const InlineWorkerJobCard: React.FC<{ jobId: string }> = ({ jobId }) => {
@@ -155,7 +156,10 @@ const RUNNER_BADGES: Record<RecommendedRunner, { label: string; style: string }>
   },
 };
 
-const InlineTicketDraftCard: React.FC<{ initialDraft: TicketDraft }> = ({ initialDraft }) => {
+const InlineTicketDraftCard: React.FC<{
+  initialDraft: TicketDraft;
+  onLoadToJobSheet: (draft: TicketDraft) => void;
+}> = ({ initialDraft, onLoadToJobSheet }) => {
   const [title, setTitle] = useState(initialDraft.title);
   const [outcome, setOutcome] = useState(initialDraft.outcome);
   const [constraints, setConstraints] = useState(initialDraft.constraints);
@@ -306,7 +310,7 @@ const InlineTicketDraftCard: React.FC<{ initialDraft: TicketDraft }> = ({ initia
             </div>
           </div>
 
-          <div className="flex items-center justify-end gap-2 pt-1">
+          <div className="flex flex-wrap items-center justify-end gap-2 pt-1">
             <button
               type="button"
               onClick={() => setStatus('DISMISSED')}
@@ -316,12 +320,31 @@ const InlineTicketDraftCard: React.FC<{ initialDraft: TicketDraft }> = ({ initia
             </button>
             <button
               type="button"
+              onClick={() =>
+                onLoadToJobSheet({
+                  ...initialDraft,
+                  title,
+                  outcome,
+                  constraints,
+                  verify,
+                  budget,
+                  providerBucket,
+                })
+              }
+              className="inline-flex items-center gap-1.5 rounded border border-sage/50 bg-sage/10 px-3 py-1 font-telemetry text-[11px] font-bold uppercase text-sage hover:bg-sage hover:text-shweta"
+              title="Open in Job Sheet to review Task Profiler (T0-T3), SDK tiles, and Mudra Cost Gate"
+            >
+              <ArrowRightCircle className="h-3.5 w-3.5" />
+              Review in Job Sheet
+            </button>
+            <button
+              type="button"
               onClick={handleApprove}
               disabled={submitting || !title.trim() || !outcome.trim()}
               className="inline-flex items-center gap-1.5 rounded bg-masi px-3 py-1 font-telemetry text-[11px] font-bold uppercase text-shweta hover:bg-terracotta disabled:opacity-50"
             >
               {submitting ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <CheckCircle2 className="h-3.5 w-3.5" />}
-              {submitting ? 'Queuing...' : 'Approve & Queue Ticket'}
+              {submitting ? 'Queuing...' : 'Quick Approve & Queue'}
             </button>
           </div>
         </div>
@@ -342,6 +365,7 @@ export const DiscussionsTab: React.FC<DiscussionsTabProps> = ({
   onSendMessage,
   onLogToRegister,
   onAppendToSummary,
+  onLoadDraftToJobSheet,
 }) => {
   const [selectedLane, setSelectedLane] = useState<ThreadLane>('BUG');
 
@@ -515,7 +539,7 @@ export const DiscussionsTab: React.FC<DiscussionsTabProps> = ({
                   {m.ticketDrafts && m.ticketDrafts.length > 0 && (
                     <div className="space-y-2">
                       {m.ticketDrafts.map((draft) => (
-                        <InlineTicketDraftCard key={draft.id} initialDraft={draft} />
+                        <InlineTicketDraftCard key={draft.id} initialDraft={draft} onLoadToJobSheet={onLoadDraftToJobSheet} />
                       ))}
                     </div>
                   )}

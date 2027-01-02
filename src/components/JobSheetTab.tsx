@@ -36,6 +36,7 @@ interface JobSheetTabProps {
   onOpenSdkDrawer: () => void;
   onAutoMatchSdks: () => void;
   onDispatchJob: () => void;
+  lastQueuedTicketId?: string | null;
 }
 
 export const JobSheetTab: React.FC<JobSheetTabProps> = ({
@@ -45,6 +46,7 @@ export const JobSheetTab: React.FC<JobSheetTabProps> = ({
   onOpenSdkDrawer,
   onAutoMatchSdks,
   onDispatchJob,
+  lastQueuedTicketId,
 }) => {
   const [showPacket, setShowPacket] = useState(false);
   const [costGateConfirmed, setCostGateConfirmed] = useState(false);
@@ -162,6 +164,48 @@ export const JobSheetTab: React.FC<JobSheetTabProps> = ({
             />
           </div>
         </div>
+
+        {/* Unified 4-Field Contract: Constraints & Budget */}
+        <div className="grid gap-3 sm:grid-cols-3">
+          <div className="sm:col-span-2">
+            <label className="block font-telemetry text-[10px] uppercase text-rudraksha">
+              Constraints &amp; Guardrails (Read/Write Paths, Brand Rules, Repo Hints)
+            </label>
+            <textarea
+              value={sheet.constraints || ''}
+              onChange={(e) =>
+                onUpdateJobSheet((s) => ({ ...s, constraints: e.target.value }))
+              }
+              rows={2}
+              placeholder="e.g. Never push to main; read-only GitHub crawl; write outputs to Sutra_Workspace/02_Sutra_CMS/yantra/"
+              className="mt-1 w-full rounded border border-rudraksha/25 bg-shweta px-3 py-2 font-telemetry text-xs text-masi focus:border-sage focus:outline-none"
+            />
+          </div>
+          <div>
+            <label className="block font-telemetry text-[10px] uppercase text-rudraksha">
+              Budget / Try Cap
+            </label>
+            <input
+              value={sheet.budget || '15 min, 1 try'}
+              onChange={(e) =>
+                onUpdateJobSheet((s) => ({ ...s, budget: e.target.value }))
+              }
+              placeholder="e.g. 15 min, 1 try"
+              className="mt-1 w-full rounded border border-rudraksha/25 bg-shweta px-3 py-2 font-telemetry text-xs text-masi focus:border-sage focus:outline-none"
+            />
+            {sheet.recommendedRunner && (
+              <p className="mt-1 font-telemetry text-[10px] text-sage">
+                Chat suggested: <strong>{sheet.recommendedRunner}</strong>
+              </p>
+            )}
+          </div>
+        </div>
+
+        {lastQueuedTicketId && (
+          <div className="rounded border border-sage/40 bg-sage/10 px-3 py-2 font-telemetry text-xs text-sage">
+            Live Ticket queued in Firestore as <strong>{lastQueuedTicketId}</strong> — open <strong>Agents</strong> to run or monitor.
+          </div>
+        )}
 
         {/* Included Yantra OS SDKs (Auto-Matched + Optional Overrides) */}
         <div className="rounded border border-rudraksha/20 bg-vibhuti/40 p-3">

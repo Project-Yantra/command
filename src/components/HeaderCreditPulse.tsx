@@ -21,7 +21,7 @@ import {
   HardDrive,
 } from 'lucide-react';
 
-const PLATFORM_BADGE = 'v3.5.3';
+const PLATFORM_BADGE = 'v3.6.0';
 
 interface HeaderCreditPulseProps {
   mudra: MudraState;

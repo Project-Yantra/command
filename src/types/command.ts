@@ -146,7 +146,11 @@ export interface DiscussionThread {
 export interface JobSheetDraft {
   title: string;
   instructions: string;
+  constraints?: string;
   acceptanceCriteria: string;
+  budget?: string;
+  recommendedRunner?: RecommendedRunner;
+  runnerRationale?: string;
   assignedRegisterIds: string[];
   attachedTiles: AttachedSdkTile[];
   urgency: UrgencyMode;

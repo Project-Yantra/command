@@ -11,6 +11,7 @@ import {
   RegisterItemKind,
   RegisterItemStatus,
   ThreadLane,
+  TicketDraft,
 } from './types/command';
 import { INITIAL_WORKSPACE_STATE } from './data/seedData';
 import { storageAdapter } from './storage/storageAdapter';
@@ -35,7 +36,7 @@ import { createFlightFromJob, FlightTelemetry, totalRouteDuration } from './util
 import { AboutModal } from './components/AboutModal';
 import { QuickGuideModal } from './components/QuickGuideModal';
 import { RepoExplorerModal } from './components/RepoExplorerModal';
-import { fetchAvailableModels, streamOrchestratedChat } from './lib/chatOrchestratorBridge';
+import { approveTicketDraft, fetchAvailableModels, streamOrchestratedChat } from './lib/chatOrchestratorBridge';
 import { WarmMemoryModal } from './components/WarmMemoryModal';
 import { PythonWorkerModal } from './components/PythonWorkerModal';
 import { GuardrailsModal } from './components/GuardrailsModal';
@@ -58,6 +59,7 @@ export default function App() {
     { id: 'gemini-4-neon', label: 'Gemini 4 Neon (Deep)', provider: 'google', tier: 'deep', configured: true, zdrSupported: false },
   ]);
   const [selectedModelId, setSelectedModelId] = useState<string>('gemini-3.8-flash');
+  const [lastQueuedTicketId, setLastQueuedTicketId] = useState<string | null>(null);
 
   useEffect(() => {
     fetchAvailableModels()
@@ -816,6 +818,26 @@ export default function App() {
     });
   };
 
+  const handleLoadDraftToJobSheet = (draft: TicketDraft) => {
+    if (!activeProject) return;
+    setLastQueuedTicketId(null);
+    updateProject(activeProject.id, (p) => ({
+      ...p,
+      activeJobSheet: {
+        ...p.activeJobSheet,
+        title: draft.title || p.activeJobSheet.title,
+        instructions: draft.outcome || p.activeJobSheet.instructions,
+        constraints: draft.constraints || p.activeJobSheet.constraints || '',
+        acceptanceCriteria: draft.verify || p.activeJobSheet.acceptanceCriteria,
+        budget: draft.budget || p.activeJobSheet.budget || '15 min, 1 try',
+        recommendedRunner: draft.recommendedAgent,
+        runnerRationale: draft.agentRationale,
+        routeOverride: draft.providerBucket === 'openrouter' ? 'OPENROUTER_FALLBACK' : null,
+      },
+    }));
+    setActiveTab('JOB_SHEET');
+  };
+
   const handleDispatchJob = () => {
     if (!activeProject) return;
     const profile = profileJobSheet(activeProject);
@@ -872,6 +894,36 @@ export default function App() {
         tokensSavedTotal: prev.mudra.tokensSavedTotal + profile.tokensSaved,
       },
     }));
+
+    if (!isOffline) {
+      const sheet = activeProject.activeJobSheet;
+      const combinedConstraints = [
+        sheet.constraints || 'Do not push directly to main.',
+        `Route: ${profile.activeRoute} | Agent: ${profile.activeAgent} | Complexity: ${profile.complexity}`,
+        profile.zdrEnforced ? 'ZDR Enforced (no free OpenRouter pools)' : '',
+      ]
+        .filter(Boolean)
+        .join(' | ');
+
+      approveTicketDraft({
+        project: activeProject.slug || 'general',
+        title: sheet.title || 'Untitled Task',
+        outcome: sheet.instructions || profile.objective || sheet.title,
+        constraints: combinedConstraints,
+        verify: sheet.acceptanceCriteria || 'Deliverable satisfies outcome and constraints.',
+        budget: sheet.budget || '15 min, 1 try',
+        providerBucket: profile.activeRoute === 'OPENROUTER_FALLBACK' ? 'openrouter' : 'ultra',
+      })
+        .then((res) => {
+          if (res?.ticket?.ticketId) {
+            setLastQueuedTicketId(res.ticket.ticketId);
+          }
+        })
+        .catch(() => {
+          // Local job still recorded in Results
+        });
+    }
+
     setActiveTab('RESULTS');
   };
 
@@ -1124,6 +1176,7 @@ export default function App() {
                 onCreateThread={handleCreateThread}
                 onSendMessage={handleSendMessage}
                 onLogToRegister={handleLogToRegister}
+                onLoadDraftToJobSheet={handleLoadDraftToJobSheet}
                 onAppendToSummary={(line) =>
                   updateProject(activeProject.id, (p) => ({
                     ...p,
@@ -1171,6 +1224,7 @@ export default function App() {
                 onOpenSdkDrawer={() => setSdkDrawerOpen(true)}
                 onAutoMatchSdks={handleAutoMatchSdks}
                 onDispatchJob={handleDispatchJob}
+                lastQueuedTicketId={lastQueuedTicketId}
               />
             )}
 
