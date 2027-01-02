@@ -51,6 +51,8 @@ export interface FactoryTicket {
   budget: string;
   providerBucket?: 'ultra' | 'openrouter';
   status: 'queued' | 'running' | 'passed' | 'parked';
+  archived?: boolean;
+  archivedAt?: string;
   createdAt: string;
 }
 
