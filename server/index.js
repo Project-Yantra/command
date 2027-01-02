@@ -3,6 +3,7 @@ import compression from 'compression';
 import helmet from 'helmet';
 import path from 'path';
 import { fileURLToPath } from 'url';
+import crypto from 'crypto';
 import { Firestore, FieldValue } from '@google-cloud/firestore';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -11,7 +12,7 @@ const DIST_DIR = path.resolve(__dirname, '..', 'dist');
 
 const app = express();
 const PORT = parseInt(process.env.PORT || '8080', 10);
-const APP_VERSION = '3.0.0';
+const APP_VERSION = '3.1.0';
 const DEFAULT_HARNESS = 'antigravity';
 const ALLOWED_STATUSES = new Set(['queued', 'running', 'completed', 'failed']);
 
@@ -39,6 +40,7 @@ const CONTROLS_COL = 'yantra_command_controls';
 const AUDIT_COL = 'yantra_command_audit_log';
 const TICKETS_COL = 'yantra_command_factory_tickets';
 const HERMES_RUNS_COL = 'yantra_command_hermes_runs';
+const DEPLOYS_COL = 'yantra_command_deploys';
 const HERMES_JOB_NAME = (process.env.HERMES_JOB_NAME || 'yantra-hermes-runner').trim();
 const YANTRA_MCP_TOKEN = (process.env.YANTRA_MCP_TOKEN || '').trim();
 const WARM_MEMORY_DIM = 768;
@@ -2748,6 +2750,195 @@ app.post('/api/factory/morning-report', async (req, res) => {
     });
   } catch (err) {
     res.status(500).json({ error: 'Morning report failed', detail: err.message });
+  }
+});
+
+
+// ============================================================================
+// Stage 5B (v3.1.0): 1-Tap Google Cloud Build Deployments (Zero Cloud Shell)
+// ============================================================================
+
+app.get('/api/deploy/list', async (req, res) => {
+  try {
+    const user = getIapUser(req);
+    const snap = await db.collection(DEPLOYS_COL).where('owner', '==', user.email).limit(20).get();
+    const deploys = snap.docs
+      .map((d) => d.data())
+      .sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)));
+    res.json({ ok: true, deploys });
+  } catch (err) {
+    res.status(500).json({ error: 'Failed to list deploys', detail: err.message });
+  }
+});
+
+app.get('/api/deploy/status/:buildId', async (req, res) => {
+  try {
+    const projectId = await resolveGcpProjectId();
+    if (!projectId) return res.status(503).json({ error: 'GCP_PROJECT_ID not resolved' });
+    const token = await getGcpAccessToken();
+    const { buildId } = req.params;
+    const url = `https://cloudbuild.googleapis.com/v1/projects/${encodeURIComponent(projectId)}/builds/${encodeURIComponent(buildId)}`;
+    const cbRes = await fetch(url, { headers: { Authorization: `Bearer ${token}` } });
+    if (!cbRes.ok) {
+      const errTxt = await cbRes.text();
+      return res.status(cbRes.status).json({ error: 'Cloud Build status check failed', detail: errTxt.slice(0, 200) });
+    }
+    const data = await cbRes.json();
+    const status = data.status || 'UNKNOWN';
+    const logUrl = data.logUrl || '';
+    await db.collection(DEPLOYS_COL).doc(buildId).set({ status, logUrl, updatedAt: new Date().toISOString() }, { merge: true });
+    res.json({ ok: true, buildId, status, logUrl });
+  } catch (err) {
+    res.status(500).json({ error: 'Failed to check build status', detail: err.message });
+  }
+});
+
+app.post('/api/deploy/trigger', async (req, res) => {
+  try {
+    const user = getIapUser(req);
+    const ctrl = await getUserControls(user.email);
+    if (ctrl.stopAll) {
+      await logAuditEvent(user.email, 'CLOUD_DEPLOY', 'BLOCKED', 'Kill switch active');
+      return res.status(423).json({ error: 'Guardrail: STOP kill switch is active.' });
+    }
+
+    const target = String(req.body?.target || 'command').trim();
+    const branch = sanitizeRepoSlug(req.body?.branch, GITHUB_DEFAULT_BRANCH);
+    if (!['command', 'hermes', 'python-worker'].includes(target)) {
+      return res.status(400).json({ error: 'Invalid deploy target. Expected command, hermes, or python-worker.' });
+    }
+
+    const projectId = await resolveGcpProjectId();
+    if (!projectId) {
+      return res.status(503).json({ error: 'GCP_PROJECT_ID could not be resolved.' });
+    }
+    const ghToken = getGitHubToken();
+    const accessToken = await getGcpAccessToken();
+    const repoSlug = `${GITHUB_DEFAULT_OWNER}/${GITHUB_DEFAULT_REPO}`;
+    const cloneScript = ghToken
+      ? `git clone --depth 1 --branch ${branch} "https://x-access-token:${ghToken}@github.com/${repoSlug}.git" /workspace/repo`
+      : `git clone --depth 1 --branch ${branch} "https://github.com/${repoSlug}.git" /workspace/repo`;
+
+    let steps = [];
+    let notice = '';
+
+    if (target === 'command') {
+      steps = [
+        {
+          name: 'gcr.io/cloud-builders/git',
+          entrypoint: 'bash',
+          args: ['-c', cloneScript],
+        },
+        {
+          name: 'node:20-slim',
+          dir: '/workspace/repo',
+          entrypoint: 'bash',
+          args: ['-c', 'npm ci && npm run build'],
+        },
+        {
+          name: 'gcr.io/google.com/cloudsdktool/cloud-sdk:slim',
+          entrypoint: 'bash',
+          args: [
+            '-c',
+            `gcloud run deploy yantra-command --source /workspace/repo --region ${CLOUD_RUN_REGION} --quiet`,
+          ],
+        },
+      ];
+      notice = 'Triggered Cloud Build: git clone → npm run build gate → Cloud Run deploy (yantra-command).';
+    } else if (target === 'hermes') {
+      const mcpToken = YANTRA_MCP_TOKEN || crypto.randomBytes(24).toString('hex');
+      steps = [
+        {
+          name: 'gcr.io/cloud-builders/git',
+          entrypoint: 'bash',
+          args: ['-c', cloneScript],
+        },
+        {
+          name: 'gcr.io/google.com/cloudsdktool/cloud-sdk:slim',
+          entrypoint: 'bash',
+          args: [
+            '-c',
+            [
+              `COMMAND_URL=$(gcloud run services describe yantra-command --region ${CLOUD_RUN_REGION} --format='value(status.url)')`,
+              `gcloud run services update yantra-command --region ${CLOUD_RUN_REGION} --update-env-vars YANTRA_MCP_TOKEN="${mcpToken}" --quiet`,
+              `gcloud run jobs deploy ${HERMES_JOB_NAME} --source /workspace/repo/hermes --region ${CLOUD_RUN_REGION} --memory 2Gi --task-timeout 3600 --set-env-vars YANTRA_COMMAND_URL="$COMMAND_URL",YANTRA_MCP_TOKEN="${mcpToken}" --quiet`,
+            ].join(' && '),
+          ],
+        },
+      ];
+      notice = 'Triggered Cloud Build: auto-arming YANTRA_MCP_TOKEN + deploying yantra-hermes-runner Cloud Run Job.';
+    } else {
+      steps = [
+        {
+          name: 'gcr.io/cloud-builders/git',
+          entrypoint: 'bash',
+          args: ['-c', cloneScript],
+        },
+        {
+          name: 'gcr.io/google.com/cloudsdktool/cloud-sdk:slim',
+          entrypoint: 'bash',
+          args: [
+            '-c',
+            `gcloud run jobs deploy ${WORKER_JOB_NAME} --source /workspace/repo/worker --region ${CLOUD_RUN_REGION} --memory 2Gi --task-timeout 3600 --quiet`,
+          ],
+        },
+      ];
+      notice = `Triggered Cloud Build: redeploying ${WORKER_JOB_NAME} Cloud Run Job.`;
+    }
+
+    const cbUrl = `https://cloudbuild.googleapis.com/v1/projects/${encodeURIComponent(projectId)}/builds`;
+    const cbRes = await fetch(cbUrl, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${accessToken}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        steps,
+        timeout: '900s',
+        tags: ['yantra-command', `target-${target}`],
+      }),
+    });
+
+    const cbText = await cbRes.text();
+    let cbData = null;
+    try {
+      cbData = JSON.parse(cbText);
+    } catch {
+      cbData = { raw: cbText };
+    }
+
+    if (!cbRes.ok) {
+      await logAuditEvent(user.email, `CLOUD_DEPLOY_${target.toUpperCase()}`, 'BLOCKED', cbData?.error?.message || `HTTP ${cbRes.status}`);
+      return res.status(cbRes.status).json({
+        error: 'Cloud Build API rejected trigger',
+        detail: cbData?.error?.message || cbText.slice(0, 300),
+      });
+    }
+
+    const buildObj = cbData?.metadata?.build || cbData || {};
+    const buildId = buildObj.id || `bld_${Date.now()}`;
+    const logUrl = buildObj.logUrl || '';
+    const status = buildObj.status || 'QUEUED';
+    const createdAt = new Date().toISOString();
+
+    const record = {
+      buildId,
+      owner: user.email,
+      target,
+      branch,
+      status,
+      logUrl,
+      createdAt,
+      updatedAt: createdAt,
+    };
+
+    await db.collection(DEPLOYS_COL).doc(buildId).set(record);
+    await logAuditEvent(user.email, `CLOUD_DEPLOY_${target.toUpperCase()}`, 'ALLOWED', `Build ${buildId} (${status})`);
+
+    res.status(202).json({ ok: true, deploy: record, notice });
+  } catch (err) {
+    res.status(500).json({ error: 'Deploy trigger failed', detail: err.message });
   }
 });
 

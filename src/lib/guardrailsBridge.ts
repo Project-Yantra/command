@@ -176,3 +176,47 @@ export function listHermesRuns(): Promise<{
 export function generateMorningReport(): Promise<MorningReportResponse> {
   return guardrailsFetch('/api/factory/morning-report', { method: 'POST' });
 }
+
+export type DeployTarget = 'command' | 'hermes' | 'python-worker';
+
+export interface CloudDeployRecord {
+  buildId: string;
+  target: DeployTarget;
+  branch: string;
+  status: string;
+  logUrl: string;
+  createdAt: string;
+}
+
+export function triggerCloudDeploy(params: {
+  target: DeployTarget;
+  branch?: string;
+}): Promise<{
+  ok: boolean;
+  deploy: CloudDeployRecord;
+  notice?: string;
+}> {
+  return guardrailsFetch('/api/deploy/trigger', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(params),
+  });
+}
+
+export function listCloudDeploys(): Promise<{
+  ok: boolean;
+  deploys: CloudDeployRecord[];
+}> {
+  return guardrailsFetch('/api/deploy/list', { method: 'GET' });
+}
+
+export function getCloudDeployStatus(buildId: string): Promise<{
+  ok: boolean;
+  buildId: string;
+  status: string;
+  logUrl: string;
+}> {
+  return guardrailsFetch(`/api/deploy/status/${encodeURIComponent(buildId)}`, {
+    method: 'GET',
+  });
+}

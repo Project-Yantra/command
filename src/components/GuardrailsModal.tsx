@@ -12,8 +12,13 @@ import {
   listAuditLog,
   listFactoryTickets,
   listHermesRuns,
+  CloudDeployRecord,
+  DeployTarget,
+  getCloudDeployStatus,
+  listCloudDeploys,
   MorningReportResponse,
   runFreshReviewer,
+  triggerCloudDeploy,
   toggleKillSwitch,
   ToolPolicyConfig,
   updateToolPolicy,
@@ -30,6 +35,8 @@ import {
   ShieldCheck,
   Bot,
   Sunrise,
+  Rocket,
+  ExternalLink,
   X,
 } from 'lucide-react';
 
@@ -38,7 +45,7 @@ interface GuardrailsModalProps {
   onKillSwitchChanged: (stopped: boolean) => void;
 }
 
-type GuardrailsTab = 'CONTROLS' | 'TICKETS' | 'HERMES' | 'REVIEWER' | 'AUDIT';
+type GuardrailsTab = 'CONTROLS' | 'DEPLOY' | 'TICKETS' | 'HERMES' | 'REVIEWER' | 'AUDIT';
 
 export const GuardrailsModal: React.FC<GuardrailsModalProps> = ({
   onClose,
@@ -77,15 +84,21 @@ export const GuardrailsModal: React.FC<GuardrailsModalProps> = ({
   const [morningReport, setMorningReport] = useState<MorningReportResponse | null>(null);
   const [loadingReport, setLoadingReport] = useState(false);
 
+  // Stage 5B v3.1.0: 1-Tap Cloud Build Deploy state
+  const [deploys, setDeploys] = useState<CloudDeployRecord[]>([]);
+  const [deployingTarget, setDeployingTarget] = useState<DeployTarget | null>(null);
+  const [deployNotice, setDeployNotice] = useState<string | null>(null);
+
   const loadAll = async () => {
     setLoading(true);
     setError(null);
     try {
-      const [st, tRes, aRes, hRes] = await Promise.all([
+      const [st, tRes, aRes, hRes, dRes] = await Promise.all([
         getGuardrailsStatus(),
         listFactoryTickets(),
         listAuditLog(),
         listHermesRuns(),
+        listCloudDeploys(),
       ]);
       setStatus(st);
       onKillSwitchChanged(st.stopAll);
@@ -94,6 +107,7 @@ export const GuardrailsModal: React.FC<GuardrailsModalProps> = ({
       setHermesRuns(hRes.runs || []);
       setHermesJobName(hRes.hermesJobName || 'yantra-hermes-runner');
       setMcpConfigured(Boolean(hRes.mcpConfigured));
+      setDeploys(dRes.deploys || []);
     } catch (e: unknown) {
       setError(e instanceof Error ? e.message : 'Failed to load guardrails');
     } finally {
@@ -183,6 +197,38 @@ export const GuardrailsModal: React.FC<GuardrailsModalProps> = ({
     }
   };
 
+  const handleTriggerDeploy = async (target: DeployTarget) => {
+    setDeployingTarget(target);
+    setError(null);
+    setDeployNotice(null);
+    try {
+      const res = await triggerCloudDeploy({ target, branch: 'main' });
+      setDeployNotice(
+        res.notice || `Cloud Build started (${res.deploy.buildId}) for ${target}.`
+      );
+      const [dRes, aRes] = await Promise.all([listCloudDeploys(), listAuditLog()]);
+      setDeploys(dRes.deploys || []);
+      setAuditEntries(aRes.entries || []);
+    } catch (e: unknown) {
+      setError(e instanceof Error ? e.message : 'Cloud Build trigger failed');
+    } finally {
+      setDeployingTarget(null);
+    }
+  };
+
+  const handleRefreshBuildStatus = async (buildId: string) => {
+    try {
+      const st = await getCloudDeployStatus(buildId);
+      setDeploys((prev) =>
+        prev.map((d) =>
+          d.buildId === buildId ? { ...d, status: st.status, logUrl: st.logUrl || d.logUrl } : d
+        )
+      );
+    } catch (e: unknown) {
+      setError(e instanceof Error ? e.message : 'Failed to refresh build status');
+    }
+  };
+
   const handleGenerateReport = async () => {
     setLoadingReport(true);
     setError(null);
@@ -262,6 +308,7 @@ export const GuardrailsModal: React.FC<GuardrailsModalProps> = ({
           {(
             [
               { id: 'CONTROLS', label: 'Kill Switch & Policy' },
+              { id: 'DEPLOY', label: '1-Tap Deploy' },
               { id: 'TICKETS', label: `4-Field Tickets (${tickets.length})` },
               { id: 'HERMES', label: `Hermes & Night (${hermesRuns.length})` },
               { id: 'REVIEWER', label: 'Fresh Reviewer' },
@@ -390,6 +437,145 @@ export const GuardrailsModal: React.FC<GuardrailsModalProps> = ({
                     </span>
                   </div>
                 </div>
+              </div>
+            </div>
+          )}
+
+          {tab === 'DEPLOY' && (
+            <div className="space-y-4">
+              <div className="rounded border border-sage/35 bg-sage/5 p-3 text-xs text-masi">
+                <div className="flex items-center gap-1.5 font-bold">
+                  <Rocket className="h-4 w-4 text-sage" />
+                  Zero-Cloud-Shell Deployments (Google Cloud Build API)
+                </div>
+                <p className="mt-1 text-rudraksha">
+                  Triggers Google Cloud Build directly from Yantra Command. Every Command deploy runs <code>npm ci &amp;&amp; npm run build</code> as a syntax &amp; clean-build gate before deploying to Cloud Run.
+                </p>
+              </div>
+
+              {deployNotice && (
+                <div className="rounded border border-sage/40 bg-sage/10 px-3 py-2 font-telemetry text-xs text-sage">
+                  {deployNotice}
+                </div>
+              )}
+
+              <div className="grid gap-3 sm:grid-cols-3">
+                <div className="flex flex-col justify-between rounded border border-rudraksha/20 bg-shweta p-3">
+                  <div>
+                    <div className="font-telemetry text-xs font-bold text-masi">
+                      1. Yantra Command
+                    </div>
+                    <p className="mt-1 text-[11px] text-rudraksha">
+                      Clones <code>main</code>, verifies TypeScript + Vite build, and deploys <code>yantra-command</code> to Cloud Run.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={deployingTarget !== null || Boolean(status?.stopAll)}
+                    onClick={() => handleTriggerDeploy('command')}
+                    className="mt-3 inline-flex w-full items-center justify-center gap-1.5 rounded bg-masi px-3 py-2 font-telemetry text-[11px] font-bold uppercase text-shweta hover:bg-terracotta disabled:opacity-50"
+                  >
+                    {deployingTarget === 'command' ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    ) : (
+                      <Rocket className="h-3.5 w-3.5" />
+                    )}
+                    Deploy Command
+                  </button>
+                </div>
+
+                <div className="flex flex-col justify-between rounded border border-rudraksha/20 bg-shweta p-3">
+                  <div>
+                    <div className="font-telemetry text-xs font-bold text-masi">
+                      2. Arm MCP + Hermes
+                    </div>
+                    <p className="mt-1 text-[11px] text-rudraksha">
+                      Auto-arms <code>YANTRA_MCP_TOKEN</code> and deploys sandboxed <code>yantra-hermes-runner</code> Cloud Run Job.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={deployingTarget !== null || Boolean(status?.stopAll)}
+                    onClick={() => handleTriggerDeploy('hermes')}
+                    className="mt-3 inline-flex w-full items-center justify-center gap-1.5 rounded bg-masi px-3 py-2 font-telemetry text-[11px] font-bold uppercase text-shweta hover:bg-terracotta disabled:opacity-50"
+                  >
+                    {deployingTarget === 'hermes' ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    ) : (
+                      <Bot className="h-3.5 w-3.5" />
+                    )}
+                    Deploy Hermes
+                  </button>
+                </div>
+
+                <div className="flex flex-col justify-between rounded border border-rudraksha/20 bg-shweta p-3">
+                  <div>
+                    <div className="font-telemetry text-xs font-bold text-masi">
+                      3. Python Worker
+                    </div>
+                    <p className="mt-1 text-[11px] text-rudraksha">
+                      Rebuilds and deploys <code>yantra-python-worker</code> from <code>/worker</code> on Cloud Run Jobs.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={deployingTarget !== null || Boolean(status?.stopAll)}
+                    onClick={() => handleTriggerDeploy('python-worker')}
+                    className="mt-3 inline-flex w-full items-center justify-center gap-1.5 rounded border border-rudraksha/30 bg-vibhuti px-3 py-2 font-telemetry text-[11px] font-bold uppercase text-masi hover:border-terracotta disabled:opacity-50"
+                  >
+                    {deployingTarget === 'python-worker' ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    ) : (
+                      <RefreshCw className="h-3.5 w-3.5" />
+                    )}
+                    Deploy Worker
+                  </button>
+                </div>
+              </div>
+
+              <div className="space-y-2">
+                <div className="font-telemetry text-xs font-bold uppercase text-rudraksha">
+                  Recent Cloud Build Deployments
+                </div>
+                {deploys.length === 0 ? (
+                  <p className="py-4 text-center font-telemetry text-xs text-rudraksha">
+                    No Cloud Build deploys triggered from Command yet.
+                  </p>
+                ) : (
+                  deploys.map((d) => (
+                    <div
+                      key={d.buildId}
+                      className="flex flex-wrap items-center justify-between gap-2 rounded border border-rudraksha/20 bg-shweta px-3 py-2 font-telemetry text-[11px]"
+                    >
+                      <div>
+                        <span className="font-bold uppercase text-masi">{d.target}</span>
+                        <span className="ml-2 text-rudraksha">({d.branch})</span>
+                        <span className="ml-2 rounded bg-vibhuti px-1.5 py-0.5 text-[10px] font-bold text-masi">
+                          {d.status}
+                        </span>
+                      </div>
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => handleRefreshBuildStatus(d.buildId)}
+                          className="rounded border border-rudraksha/25 px-2 py-0.5 text-[10px] text-masi hover:border-sage"
+                        >
+                          Check Status
+                        </button>
+                        {d.logUrl && (
+                          <a
+                            href={d.logUrl}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="inline-flex items-center gap-1 text-[10px] font-bold text-sage hover:underline"
+                          >
+                            Logs <ExternalLink className="h-3 w-3" />
+                          </a>
+                        )}
+                      </div>
+                    </div>
+                  ))
+                )}
               </div>
             </div>
           )}
