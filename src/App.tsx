@@ -39,6 +39,7 @@ import { fetchAvailableModels, streamOrchestratedChat } from './lib/chatOrchestr
 import { WarmMemoryModal } from './components/WarmMemoryModal';
 import { PythonWorkerModal } from './components/PythonWorkerModal';
 import { GuardrailsModal } from './components/GuardrailsModal';
+import { AgentsModal } from './components/AgentsModal';
 import { getGuardrailsStatus } from './lib/guardrailsBridge';
 import { ArrowLeft, Lock, Package, RotateCcw } from 'lucide-react';
 
@@ -76,6 +77,7 @@ export default function App() {
   const [showRepoExplorer, setShowRepoExplorer] = useState(false);
   const [showWarmMemory, setShowWarmMemory] = useState(false);
   const [showPythonWorker, setShowPythonWorker] = useState(false);
+  const [showAgents, setShowAgents] = useState(false);
   const [showGuardrails, setShowGuardrails] = useState(false);
   const [killSwitchActive, setKillSwitchActive] = useState(false);
 
@@ -905,6 +907,7 @@ export default function App() {
         onOpenRepoExplorer={() => setShowRepoExplorer(true)}
         onOpenWarmMemory={() => setShowWarmMemory(true)}
         onOpenPythonWorker={() => setShowPythonWorker(true)}
+        onOpenAgents={() => setShowAgents(true)}
         onOpenGuardrails={() => setShowGuardrails(true)}
         killSwitchActive={killSwitchActive}
         onToggleFlightMode={() => setFlightModeSimulated((v) => !v)}
@@ -1243,10 +1246,20 @@ export default function App() {
       {showWarmMemory && (
         <WarmMemoryModal onClose={() => setShowWarmMemory(false)} />
       )}
+      {showAgents && (
+        <AgentsModal
+          onClose={() => setShowAgents(false)}
+          onOpenPythonWorker={() => setShowPythonWorker(true)}
+          killSwitchActive={killSwitchActive}
+          projectSlugs={state.projects.map((p) => p.slug)}
+        />
+      )}
+
       {showGuardrails && (
         <GuardrailsModal
           onClose={() => setShowGuardrails(false)}
           onKillSwitchChanged={setKillSwitchActive}
+          projectSlugs={state.projects.map((p) => p.slug)}
         />
       )}
 

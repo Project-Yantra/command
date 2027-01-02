@@ -219,6 +219,7 @@ export const WarmMemoryModal: React.FC<WarmMemoryModalProps> = ({ onClose }) => 
             [
               { id: 'SEARCH', label: 'Search KNN' },
               { id: 'INDEX', label: 'Index Reference' },
+              { id: 'IMPORT', label: 'Import Chat' },
               { id: 'DOCS', label: 'Indexed Chunks' },
             ] as Array<{ id: MemoryTab; label: string }>
           ).map((t) => (
@@ -419,7 +420,7 @@ export const WarmMemoryModal: React.FC<WarmMemoryModalProps> = ({ onClose }) => 
           {tab === 'IMPORT' && (
             <form onSubmit={handleRunImport} className="space-y-3">
               <div className="rounded border border-sage/30 bg-sage/5 p-3 text-xs text-masi">
-                <p className="font-bold">Cross-Chatbot Memory Importer (v2.8.0)</p>
+                <p className="font-bold">Cross-Chatbot Memory Importer</p>
                 <p className="mt-1 text-rudraksha">
                   Import Gemini Takeout (<code>My Activity → Gemini Apps → JSON</code>), Claude (<code>conversations.json</code>), ChatGPT exports, or Markdown transcripts. Command strips casual chatter and indexes locked decisions &amp; canons into Firestore Warm Memory.
                 </p>

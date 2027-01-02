@@ -16,9 +16,10 @@ import {
   Cpu,
   ShieldAlert,
   ShieldCheck,
+  Bot,
 } from 'lucide-react';
 
-const PLATFORM_BADGE = 'v3.1.0 • STAGE 5B';
+const PLATFORM_BADGE = 'v3.2.0';
 
 interface HeaderCreditPulseProps {
   mudra: MudraState;
@@ -31,6 +32,7 @@ interface HeaderCreditPulseProps {
   onOpenRepoExplorer: () => void;
   onOpenWarmMemory: () => void;
   onOpenPythonWorker: () => void;
+  onOpenAgents: () => void;
   onOpenGuardrails: () => void;
   killSwitchActive: boolean;
   onToggleFlightMode: () => void;
@@ -54,6 +56,7 @@ export const HeaderCreditPulse: React.FC<HeaderCreditPulseProps> = ({
   onOpenRepoExplorer,
   onOpenWarmMemory,
   onOpenPythonWorker,
+  onOpenAgents,
   onOpenGuardrails,
   killSwitchActive,
   onToggleFlightMode,
@@ -142,13 +145,21 @@ export const HeaderCreditPulse: React.FC<HeaderCreditPulseProps> = ({
             <span>Worker</span>
           </button>
           <button
+            onClick={onOpenAgents}
+            className="inline-flex items-center gap-1 rounded border border-rudraksha/25 bg-shweta px-2 py-1 font-telemetry text-[11px] font-bold text-masi hover:border-terracotta"
+            title="Agents Roster, 4-Field Tickets, Hermes Runs & 1-Tap Deploy"
+          >
+            <Bot className="h-3.5 w-3.5 text-terracotta" />
+            <span className="hidden sm:inline">Agents</span>
+          </button>
+          <button
             onClick={onOpenGuardrails}
             className={`inline-flex items-center gap-1 rounded border px-2 py-1 font-telemetry text-[11px] font-bold transition ${
               killSwitchActive
                 ? 'border-terracotta bg-terracotta text-shweta'
                 : 'border-sage/40 bg-sage/10 text-sage hover:border-sage'
             }`}
-            title="Stage 5A Guardrails, Kill Switch & 4-Field Tickets"
+            title="Global, Per-Agent & Per-Project Guardrails, Kill Switch & Audit"
           >
             {killSwitchActive ? (
               <ShieldAlert className="h-3.5 w-3.5" />

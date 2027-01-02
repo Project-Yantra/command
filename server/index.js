@@ -12,7 +12,7 @@ const DIST_DIR = path.resolve(__dirname, '..', 'dist');
 
 const app = express();
 const PORT = parseInt(process.env.PORT || '8080', 10);
-const APP_VERSION = '3.1.0';
+const APP_VERSION = '3.2.0';
 const DEFAULT_HARNESS = 'antigravity';
 const ALLOWED_STATUSES = new Set(['queued', 'running', 'completed', 'failed']);
 
@@ -41,6 +41,7 @@ const AUDIT_COL = 'yantra_command_audit_log';
 const TICKETS_COL = 'yantra_command_factory_tickets';
 const HERMES_RUNS_COL = 'yantra_command_hermes_runs';
 const DEPLOYS_COL = 'yantra_command_deploys';
+const AGENTS_COL = 'yantra_command_agents';
 const HERMES_JOB_NAME = (process.env.HERMES_JOB_NAME || 'yantra-hermes-runner').trim();
 const YANTRA_MCP_TOKEN = (process.env.YANTRA_MCP_TOKEN || '').trim();
 const WARM_MEMORY_DIM = 768;
@@ -2295,6 +2296,8 @@ async function getUserControls(email) {
       stopReason: '',
       updatedAt: null,
       policy: { ...DEFAULT_TOOL_POLICY },
+      agentOverrides: {},
+      projectOverrides: {},
     };
   }
   const d = snap.data() || {};
@@ -2303,6 +2306,8 @@ async function getUserControls(email) {
     stopReason: d.stopReason || '',
     updatedAt: d.updatedAt || null,
     policy: { ...DEFAULT_TOOL_POLICY, ...(d.policy || {}), pushMainBranch: 'DENY' },
+    agentOverrides: d.agentOverrides || {},
+    projectOverrides: d.projectOverrides || {},
   };
 }
 
@@ -2349,25 +2354,43 @@ app.post('/api/guardrails/policy', async (req, res) => {
   try {
     const user = getIapUser(req);
     const incoming = req.body?.policy || {};
+    const scope = String(req.body?.scope || 'global');
+    const scopeKey = String(req.body?.scopeKey || '').trim();
     const ctrl = await getUserControls(user.email);
-    const merged = {
-      ...ctrl.policy,
+    const updatedAt = new Date().toISOString();
+    const docRef = db.collection(CONTROLS_COL).doc(getWorkspaceDocId(user.email));
+
+    const cleanPatch = {
       ...(incoming.readMemoryAndRepo ? { readMemoryAndRepo: incoming.readMemoryAndRepo } : {}),
       ...(incoming.dispatchWorker ? { dispatchWorker: incoming.dispatchWorker } : {}),
       ...(incoming.commitAgentBranch ? { commitAgentBranch: incoming.commitAgentBranch } : {}),
       pushMainBranch: 'DENY',
     };
-    const updatedAt = new Date().toISOString();
-    await db.collection(CONTROLS_COL).doc(getWorkspaceDocId(user.email)).set(
-      { owner: user.email, policy: merged, updatedAt },
-      { merge: true }
-    );
-    await logAuditEvent(user.email, 'POLICY_UPDATED', 'INFO', JSON.stringify(merged));
+
+    if (scope === 'agent' && scopeKey) {
+      const nextAgents = {
+        ...(ctrl.agentOverrides || {}),
+        [scopeKey]: { ...(ctrl.agentOverrides?.[scopeKey] || {}), ...cleanPatch },
+      };
+      await docRef.set({ owner: user.email, agentOverrides: nextAgents, updatedAt }, { merge: true });
+      await logAuditEvent(user.email, 'POLICY_AGENT_OVERRIDE', 'INFO', `${scopeKey}: ${JSON.stringify(cleanPatch)}`);
+    } else if (scope === 'project' && scopeKey) {
+      const nextProjects = {
+        ...(ctrl.projectOverrides || {}),
+        [scopeKey]: { ...(ctrl.projectOverrides?.[scopeKey] || {}), ...cleanPatch },
+      };
+      await docRef.set({ owner: user.email, projectOverrides: nextProjects, updatedAt }, { merge: true });
+      await logAuditEvent(user.email, 'POLICY_PROJECT_OVERRIDE', 'INFO', `${scopeKey}: ${JSON.stringify(cleanPatch)}`);
+    } else {
+      const merged = { ...ctrl.policy, ...cleanPatch, pushMainBranch: 'DENY' };
+      await docRef.set({ owner: user.email, policy: merged, updatedAt }, { merge: true });
+      await logAuditEvent(user.email, 'POLICY_GLOBAL_UPDATED', 'INFO', JSON.stringify(merged));
+    }
+
+    const fresh = await getUserControls(user.email);
     res.json({
       ok: true,
-      ...ctrl,
-      policy: merged,
-      updatedAt,
+      ...fresh,
       secretScannerEnabled: true,
       branchOnlyEnforced: true,
     });
@@ -2939,6 +2962,69 @@ app.post('/api/deploy/trigger', async (req, res) => {
     res.status(202).json({ ok: true, deploy: record, notice });
   } catch (err) {
     res.status(500).json({ error: 'Deploy trigger failed', detail: err.message });
+  }
+});
+
+
+// ============================================================================
+// v3.2.0: Pluggable Agent Registry (/api/agents)
+// ============================================================================
+
+const BUILTIN_AGENTS = [
+  {
+    id: 'hermes',
+    name: 'Hermes Runner',
+    runtime: 'cloud-run-job',
+    description: 'Autonomous sandboxed agent container (nousresearch/hermes-agent) bridged via MCP with zero raw credentials.',
+    jobName: HERMES_JOB_NAME,
+    enabled: true,
+    createdAt: '2027-01-01T00:00:00.000Z',
+  },
+  {
+    id: 'python-worker',
+    name: 'Python Worker',
+    runtime: 'cloud-run-job',
+    description: 'Deterministic Python 3.12 container (2 GiB RAM, 60-min timeout) for HTML/ZIP/DOCX/PDF builds & data tasks.',
+    jobName: WORKER_JOB_NAME,
+    enabled: true,
+    createdAt: '2027-01-01T00:00:00.000Z',
+  },
+];
+
+app.get('/api/agents', async (req, res) => {
+  try {
+    const user = getIapUser(req);
+    const snap = await db.collection(AGENTS_COL).where('owner', '==', user.email).limit(30).get();
+    const custom = snap.docs.map((d) => d.data());
+    res.json({ ok: true, agents: [...BUILTIN_AGENTS, ...custom] });
+  } catch (err) {
+    res.status(500).json({ error: 'Failed to list agents', detail: err.message });
+  }
+});
+
+app.post('/api/agents', async (req, res) => {
+  try {
+    const user = getIapUser(req);
+    const { id = '', name = '', runtime = 'mcp-external', description = '', jobName = '' } = req.body || {};
+    const cleanId = String(id || name).trim().toLowerCase().replace(/[^a-z0-9_-]/g, '-');
+    if (!cleanId || !String(name).trim()) {
+      return res.status(400).json({ error: 'Agent name is required.' });
+    }
+    const agent = {
+      id: cleanId,
+      owner: user.email,
+      name: String(name).trim(),
+      runtime: runtime === 'cloud-run-job' ? 'cloud-run-job' : 'mcp-external',
+      description: String(description || 'Custom pluggable agent').trim(),
+      ...(jobName ? { jobName: String(jobName).trim() } : {}),
+      enabled: true,
+      createdAt: new Date().toISOString(),
+    };
+    await db.collection(AGENTS_COL).doc(`${getWorkspaceDocId(user.email)}_${cleanId}`).set(agent);
+    await logAuditEvent(user.email, 'AGENT_REGISTERED', 'INFO', `${agent.name} (${agent.id})`);
+    res.status(201).json({ ok: true, agent });
+  } catch (err) {
+    res.status(500).json({ error: 'Failed to register agent', detail: err.message });
   }
 });
 

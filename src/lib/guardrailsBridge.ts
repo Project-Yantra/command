@@ -1,5 +1,5 @@
 /**
- * Yantra Command — Stage 5A Agent Guardrails & Software Factory Client (v2.9.0)
+ * Yantra Command — Guardrails, Cascading Policies, Agents & Cloud Deploy Client
  */
 
 export interface ToolPolicyConfig {
@@ -15,8 +15,20 @@ export interface GuardrailsStatus {
   stopReason: string;
   updatedAt: string | null;
   policy: ToolPolicyConfig;
+  agentOverrides: Record<string, Partial<ToolPolicyConfig>>;
+  projectOverrides: Record<string, Partial<ToolPolicyConfig>>;
   secretScannerEnabled: boolean;
   branchOnlyEnforced: boolean;
+}
+
+export interface RegisteredAgent {
+  id: string;
+  name: string;
+  runtime: 'cloud-run-job' | 'mcp-external' | 'builtin';
+  description: string;
+  jobName?: string;
+  enabled: boolean;
+  createdAt: string;
 }
 
 export interface AuditLogEntry {
@@ -46,87 +58,6 @@ export interface FreshReviewResult {
   findings: string;
 }
 
-async function guardrailsFetch<T>(url: string, init: RequestInit = {}): Promise<T> {
-  const headers = new Headers(init.headers);
-  headers.set('Accept', 'application/json');
-  headers.set('X-Requested-With', 'XMLHttpRequest');
-
-  const res = await fetch(url, {
-    ...init,
-    credentials: 'include',
-    redirect: 'manual',
-    headers,
-  });
-
-  if (!res.ok) {
-    let detail = `HTTP ${res.status}`;
-    try {
-      const errBody = await res.json();
-      detail = errBody?.detail || errBody?.error || detail;
-    } catch {
-      // ignore
-    }
-    throw new Error(`Guardrails error: ${detail}`);
-  }
-
-  return res.json();
-}
-
-export function getGuardrailsStatus(): Promise<GuardrailsStatus> {
-  return guardrailsFetch('/api/guardrails/status', { method: 'GET' });
-}
-
-export function toggleKillSwitch(stopAll: boolean, reason = ''): Promise<GuardrailsStatus> {
-  return guardrailsFetch('/api/guardrails/stop', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ stopAll, reason }),
-  });
-}
-
-export function updateToolPolicy(policy: Partial<ToolPolicyConfig>): Promise<GuardrailsStatus> {
-  return guardrailsFetch('/api/guardrails/policy', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ policy }),
-  });
-}
-
-export function listAuditLog(): Promise<{ ok: boolean; entries: AuditLogEntry[] }> {
-  return guardrailsFetch('/api/guardrails/audit', { method: 'GET' });
-}
-
-export function listFactoryTickets(project = ''): Promise<{ ok: boolean; tickets: FactoryTicket[] }> {
-  const qs = project ? `?project=${encodeURIComponent(project)}` : '';
-  return guardrailsFetch(`/api/factory/tickets${qs}`, { method: 'GET' });
-}
-
-export function createFactoryTicket(params: {
-  project: string;
-  title: string;
-  outcome: string;
-  constraints: string;
-  verify: string;
-  budget: string;
-}): Promise<{ ok: boolean; ticket: FactoryTicket }> {
-  return guardrailsFetch('/api/factory/tickets', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(params),
-  });
-}
-
-export function runFreshReviewer(params: {
-  ticketSummary: string;
-  diffText: string;
-}): Promise<FreshReviewResult> {
-  return guardrailsFetch('/api/factory/review', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(params),
-  });
-}
-
 export interface HermesRunSummary {
   runId: string;
   ticketId: string;
@@ -152,12 +83,126 @@ export interface MorningReportResponse {
   };
 }
 
+export type DeployTarget = 'command' | 'hermes' | 'python-worker';
+
+export interface CloudDeployRecord {
+  buildId: string;
+  target: DeployTarget;
+  branch: string;
+  status: string;
+  logUrl: string;
+  createdAt: string;
+}
+
+async function controlFetch<T>(url: string, init: RequestInit = {}): Promise<T> {
+  const headers = new Headers(init.headers);
+  headers.set('Accept', 'application/json');
+  headers.set('X-Requested-With', 'XMLHttpRequest');
+
+  const res = await fetch(url, {
+    ...init,
+    credentials: 'include',
+    redirect: 'manual',
+    headers,
+  });
+
+  if (!res.ok) {
+    let detail = `HTTP ${res.status}`;
+    try {
+      const errBody = await res.json();
+      detail = errBody?.detail || errBody?.error || detail;
+    } catch {
+      // ignore
+    }
+    throw new Error(`Control Plane error: ${detail}`);
+  }
+
+  return res.json();
+}
+
+export function getGuardrailsStatus(): Promise<GuardrailsStatus> {
+  return controlFetch('/api/guardrails/status', { method: 'GET' });
+}
+
+export function toggleKillSwitch(stopAll: boolean, reason = ''): Promise<GuardrailsStatus> {
+  return controlFetch('/api/guardrails/stop', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ stopAll, reason }),
+  });
+}
+
+export function updateToolPolicy(params: {
+  policy: Partial<ToolPolicyConfig>;
+  scope?: 'global' | 'agent' | 'project';
+  scopeKey?: string;
+}): Promise<GuardrailsStatus> {
+  return controlFetch('/api/guardrails/policy', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(params),
+  });
+}
+
+export function listRegisteredAgents(): Promise<{ ok: boolean; agents: RegisteredAgent[] }> {
+  return controlFetch('/api/agents', { method: 'GET' });
+}
+
+export function registerAgent(params: {
+  id: string;
+  name: string;
+  runtime: 'cloud-run-job' | 'mcp-external' | 'builtin';
+  description: string;
+  jobName?: string;
+}): Promise<{ ok: boolean; agent: RegisteredAgent }> {
+  return controlFetch('/api/agents', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(params),
+  });
+}
+
+export function listAuditLog(): Promise<{ ok: boolean; entries: AuditLogEntry[] }> {
+  return controlFetch('/api/guardrails/audit', { method: 'GET' });
+}
+
+export function listFactoryTickets(project = ''): Promise<{ ok: boolean; tickets: FactoryTicket[] }> {
+  const qs = project ? `?project=${encodeURIComponent(project)}` : '';
+  return controlFetch(`/api/factory/tickets${qs}`, { method: 'GET' });
+}
+
+export function createFactoryTicket(params: {
+  project: string;
+  title: string;
+  outcome: string;
+  constraints: string;
+  verify: string;
+  budget: string;
+}): Promise<{ ok: boolean; ticket: FactoryTicket }> {
+  return controlFetch('/api/factory/tickets', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(params),
+  });
+}
+
+export function runFreshReviewer(params: {
+  ticketSummary: string;
+  diffText: string;
+}): Promise<FreshReviewResult> {
+  return controlFetch('/api/factory/review', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(params),
+  });
+}
+
 export function dispatchHermesRun(ticketId: string): Promise<{
   ok: boolean;
   run: HermesRunSummary;
   notice?: string;
 }> {
-  return guardrailsFetch('/api/hermes/run', {
+  return controlFetch('/api/hermes/run', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ ticketId }),
@@ -170,22 +215,11 @@ export function listHermesRuns(): Promise<{
   mcpConfigured: boolean;
   runs: HermesRunSummary[];
 }> {
-  return guardrailsFetch('/api/hermes/runs', { method: 'GET' });
+  return controlFetch('/api/hermes/runs', { method: 'GET' });
 }
 
 export function generateMorningReport(): Promise<MorningReportResponse> {
-  return guardrailsFetch('/api/factory/morning-report', { method: 'POST' });
-}
-
-export type DeployTarget = 'command' | 'hermes' | 'python-worker';
-
-export interface CloudDeployRecord {
-  buildId: string;
-  target: DeployTarget;
-  branch: string;
-  status: string;
-  logUrl: string;
-  createdAt: string;
+  return controlFetch('/api/factory/morning-report', { method: 'POST' });
 }
 
 export function triggerCloudDeploy(params: {
@@ -196,7 +230,7 @@ export function triggerCloudDeploy(params: {
   deploy: CloudDeployRecord;
   notice?: string;
 }> {
-  return guardrailsFetch('/api/deploy/trigger', {
+  return controlFetch('/api/deploy/trigger', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(params),
@@ -207,7 +241,7 @@ export function listCloudDeploys(): Promise<{
   ok: boolean;
   deploys: CloudDeployRecord[];
 }> {
-  return guardrailsFetch('/api/deploy/list', { method: 'GET' });
+  return controlFetch('/api/deploy/list', { method: 'GET' });
 }
 
 export function getCloudDeployStatus(buildId: string): Promise<{
@@ -216,7 +250,7 @@ export function getCloudDeployStatus(buildId: string): Promise<{
   status: string;
   logUrl: string;
 }> {
-  return guardrailsFetch(`/api/deploy/status/${encodeURIComponent(buildId)}`, {
+  return controlFetch(`/api/deploy/status/${encodeURIComponent(buildId)}`, {
     method: 'GET',
   });
 }
