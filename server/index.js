@@ -12,7 +12,7 @@ const DIST_DIR = path.resolve(__dirname, '..', 'dist');
 
 const app = express();
 const PORT = parseInt(process.env.PORT || '8080', 10);
-const APP_VERSION = '3.2.1';
+const APP_VERSION = '3.2.2';
 const DEFAULT_HARNESS = 'antigravity';
 const ALLOWED_STATUSES = new Set(['queued', 'running', 'completed', 'failed']);
 
@@ -2886,9 +2886,9 @@ app.post('/api/deploy/trigger', async (req, res) => {
           args: [
             '-c',
             [
-              `COMMAND_URL=$(gcloud run services describe yantra-command --region ${CLOUD_RUN_REGION} --format='value(status.url)')`,
+              `COMMAND_URL=$$(gcloud run services describe yantra-command --region ${CLOUD_RUN_REGION} --format='value(status.url)')`,
               `gcloud run services update yantra-command --region ${CLOUD_RUN_REGION} --update-env-vars YANTRA_MCP_TOKEN="${mcpToken}" --quiet`,
-              `gcloud run jobs deploy ${HERMES_JOB_NAME} --source /workspace/repo/hermes --region ${CLOUD_RUN_REGION} --memory 2Gi --task-timeout 3600 --set-env-vars YANTRA_COMMAND_URL="$COMMAND_URL",YANTRA_MCP_TOKEN="${mcpToken}" --quiet`,
+              `gcloud run jobs deploy ${HERMES_JOB_NAME} --source /workspace/repo/hermes --region ${CLOUD_RUN_REGION} --memory 2Gi --task-timeout 3600 --set-env-vars YANTRA_COMMAND_URL="$$COMMAND_URL",YANTRA_MCP_TOKEN="${mcpToken}" --quiet`,
             ].join(' && '),
           ],
         },
