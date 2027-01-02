@@ -38,6 +38,8 @@ import { RepoExplorerModal } from './components/RepoExplorerModal';
 import { fetchAvailableModels, streamOrchestratedChat } from './lib/chatOrchestratorBridge';
 import { WarmMemoryModal } from './components/WarmMemoryModal';
 import { PythonWorkerModal } from './components/PythonWorkerModal';
+import { GuardrailsModal } from './components/GuardrailsModal';
+import { getGuardrailsStatus } from './lib/guardrailsBridge';
 import { ArrowLeft, Lock, Package, RotateCcw } from 'lucide-react';
 
 type ProjectTab = 'BRIEF' | 'DISCUSSIONS' | 'REGISTER' | 'JOB_SHEET' | 'RESULTS';
@@ -74,6 +76,12 @@ export default function App() {
   const [showRepoExplorer, setShowRepoExplorer] = useState(false);
   const [showWarmMemory, setShowWarmMemory] = useState(false);
   const [showPythonWorker, setShowPythonWorker] = useState(false);
+  const [showGuardrails, setShowGuardrails] = useState(false);
+  const [killSwitchActive, setKillSwitchActive] = useState(false);
+
+  useEffect(() => {
+    getGuardrailsStatus().then((st) => setKillSwitchActive(Boolean(st.stopAll))).catch(() => {});
+  }, []);
   const [showMudraAlert, setShowMudraAlert] = useState(false);
   const [browserOffline, setBrowserOffline] = useState(!navigator.onLine);
   const [flightModeSimulated, setFlightModeSimulated] = useState(false);
@@ -897,6 +905,8 @@ export default function App() {
         onOpenRepoExplorer={() => setShowRepoExplorer(true)}
         onOpenWarmMemory={() => setShowWarmMemory(true)}
         onOpenPythonWorker={() => setShowPythonWorker(true)}
+        onOpenGuardrails={() => setShowGuardrails(true)}
+        killSwitchActive={killSwitchActive}
         onToggleFlightMode={() => setFlightModeSimulated((v) => !v)}
         onSyncNow={handleSyncNow}
         onExportBackup={handleExportBackup}
@@ -1233,6 +1243,13 @@ export default function App() {
       {showWarmMemory && (
         <WarmMemoryModal onClose={() => setShowWarmMemory(false)} />
       )}
+      {showGuardrails && (
+        <GuardrailsModal
+          onClose={() => setShowGuardrails(false)}
+          onKillSwitchChanged={setKillSwitchActive}
+        />
+      )}
+
       {showPythonWorker && (
         <PythonWorkerModal onClose={() => setShowPythonWorker(false)} />
       )}

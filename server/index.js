@@ -11,7 +11,7 @@ const DIST_DIR = path.resolve(__dirname, '..', 'dist');
 
 const app = express();
 const PORT = parseInt(process.env.PORT || '8080', 10);
-const APP_VERSION = '2.8.0';
+const APP_VERSION = '2.9.0';
 const DEFAULT_HARNESS = 'antigravity';
 const ALLOWED_STATUSES = new Set(['queued', 'running', 'completed', 'failed']);
 
@@ -35,6 +35,9 @@ const WORKER_JOBS_COL = 'yantra_command_worker_jobs';
 
 // Stage 3C: Warm Memory Vector Search config
 const WARM_MEMORY_COL = 'yantra_command_warm_memory';
+const CONTROLS_COL = 'yantra_command_controls';
+const AUDIT_COL = 'yantra_command_audit_log';
+const TICKETS_COL = 'yantra_command_factory_tickets';
 const WARM_MEMORY_DIM = 768;
 const GEMINI_API_KEY = (process.env.GEMINI_API_KEY || '').trim();
 const GEMINI_MODEL = (process.env.GEMINI_MODEL || 'gemini-3.8-flash').trim();
@@ -992,6 +995,20 @@ app.post('/api/worker/run', async (req, res) => {
     if (!script || typeof script !== 'string') {
       return res.status(400).json({ error: 'Missing Python script payload' });
     }
+    const ctrl = await getUserControls(user.email);
+    if (ctrl.stopAll) {
+      await logAuditEvent(user.email, 'WORKER_DISPATCH', 'BLOCKED', 'Kill switch active');
+      return res.status(423).json({ error: 'Guardrail: STOP kill switch is active.' });
+    }
+    if (ctrl.policy.dispatchWorker === 'DENY') {
+      await logAuditEvent(user.email, 'WORKER_DISPATCH', 'BLOCKED', 'Denied by tool policy');
+      return res.status(403).json({ error: 'Guardrail: Python Worker dispatch is set to DENY in Tool Policy.' });
+    }
+    const secretHits = scanForSecrets(script);
+    if (secretHits.length > 0) {
+      await logAuditEvent(user.email, 'WORKER_SECRET_BLOCK', 'BLOCKED', secretHits.join(', '));
+      return res.status(400).json({ error: `Guardrail: Secret scanner blocked worker script (${secretHits.join(', ')}).` });
+    }
 
     const jobId = `pyjob_${Date.now()}`;
     const createdAt = new Date().toISOString();
@@ -1765,7 +1782,23 @@ app.get('/api/models', (_req, res) => {
   });
 });
 
-async function commitFileToAgentBranch({ repo, branch, path: filePath, content, message }) {
+async function commitFileToAgentBranch({ repo, branch, path: filePath, content, message, userEmail = '' }) {
+  if (userEmail) {
+    const ctrl = await getUserControls(userEmail);
+    if (ctrl.stopAll) {
+      await logAuditEvent(userEmail, 'BRANCH_COMMIT', 'BLOCKED', 'Kill switch active');
+      return { ok: false, error: 'Guardrail: STOP kill switch is active.' };
+    }
+    if (ctrl.policy.commitAgentBranch === 'DENY') {
+      await logAuditEvent(userEmail, 'BRANCH_COMMIT', 'BLOCKED', 'Denied by tool policy');
+      return { ok: false, error: 'Guardrail: branch commits are set to DENY in Tool Policy.' };
+    }
+  }
+  const secretHits = scanForSecrets(content);
+  if (secretHits.length > 0) {
+    if (userEmail) await logAuditEvent(userEmail, 'SECRET_SCAN_BLOCK', 'BLOCKED', `Blocked ${filePath}: ${secretHits.join(', ')}`);
+    return { ok: false, error: `Guardrail: Pre-commit secret scanner blocked commit (${secretHits.join(', ')}).` };
+  }
   const token = (process.env.GITHUB_TOKEN || '').trim();
   if (!token) return { ok: false, error: 'GITHUB_TOKEN is not configured on Cloud Run.' };
   const safeBranch = String(branch || '').trim();
@@ -2048,6 +2081,7 @@ ${memoryContext}`;
         } else if (name === 'commit_to_branch') {
           sendEvent({ type: 'status', text: `Committing to ${args.branch || 'agent/*'}...` });
           result = await commitFileToAgentBranch({
+            userEmail: user.email,
             repo: args.repo || githubRepo,
             branch: args.branch || `agent/${projectSlug}`,
             path: args.path,
@@ -2197,6 +2231,277 @@ app.post('/api/memory/import', async (req, res) => {
     });
   } catch (err) {
     res.status(500).json({ error: 'Memory import failed', detail: err.message });
+  }
+});
+
+
+// ============================================================================
+// Stage 5A (v2.9.0): Agent Guardrails, Kill Switch, Secret Scan & Factory API
+// ============================================================================
+
+const DEFAULT_TOOL_POLICY = {
+  readMemoryAndRepo: 'ALLOW',
+  dispatchWorker: 'ALLOW',
+  commitAgentBranch: 'ALLOW',
+  pushMainBranch: 'DENY',
+};
+
+const SECRET_PATTERNS = [
+  { name: 'GitHub Classic PAT', re: /ghp_[A-Za-z0-9]{20,}/ },
+  { name: 'GitHub Fine-Grained PAT', re: /github_pat_[A-Za-z0-9_]{20,}/ },
+  { name: 'Google API Key', re: /AIzaSy[A-Za-z0-9_-]{20,}/ },
+  { name: 'OpenRouter API Key', re: /sk-or-v1-[A-Za-z0-9]{20,}/ },
+  { name: 'Anthropic API Key', re: /sk-ant-[A-Za-z0-9_-]{20,}/ },
+  { name: 'AWS Access Key', re: /AKIA[0-9A-Z]{16}/ },
+  { name: 'Private Key Block', re: /-----BEGIN [A-Z ]*PRIVATE KEY-----/ },
+];
+
+function scanForSecrets(text) {
+  const s = String(text || '');
+  const hits = [];
+  for (const p of SECRET_PATTERNS) {
+    if (p.re.test(s)) hits.push(p.name);
+  }
+  return hits;
+}
+
+async function logAuditEvent(email, action, status, detail) {
+  try {
+    const id = `aud_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+    await db.collection(AUDIT_COL).doc(id).set({
+      id,
+      owner: email,
+      action,
+      status,
+      detail: String(detail || '').slice(0, 400),
+      createdAt: new Date().toISOString(),
+    });
+  } catch {
+    // Non-blocking audit log
+  }
+}
+
+async function getUserControls(email) {
+  const docId = getWorkspaceDocId(email);
+  const snap = await db.collection(CONTROLS_COL).doc(docId).get();
+  if (!snap.exists) {
+    return {
+      stopAll: false,
+      stopReason: '',
+      updatedAt: null,
+      policy: { ...DEFAULT_TOOL_POLICY },
+    };
+  }
+  const d = snap.data() || {};
+  return {
+    stopAll: Boolean(d.stopAll),
+    stopReason: d.stopReason || '',
+    updatedAt: d.updatedAt || null,
+    policy: { ...DEFAULT_TOOL_POLICY, ...(d.policy || {}), pushMainBranch: 'DENY' },
+  };
+}
+
+app.get('/api/guardrails/status', async (req, res) => {
+  try {
+    const user = getIapUser(req);
+    const ctrl = await getUserControls(user.email);
+    res.json({
+      ok: true,
+      ...ctrl,
+      secretScannerEnabled: true,
+      branchOnlyEnforced: true,
+    });
+  } catch (err) {
+    res.status(500).json({ error: 'Failed to load guardrails', detail: err.message });
+  }
+});
+
+app.post('/api/guardrails/stop', async (req, res) => {
+  try {
+    const user = getIapUser(req);
+    const stopAll = Boolean(req.body?.stopAll);
+    const stopReason = String(req.body?.reason || '').slice(0, 200);
+    const updatedAt = new Date().toISOString();
+    const docId = getWorkspaceDocId(user.email);
+    await db.collection(CONTROLS_COL).doc(docId).set(
+      { owner: user.email, stopAll, stopReason, updatedAt },
+      { merge: true }
+    );
+    await logAuditEvent(
+      user.email,
+      stopAll ? 'KILL_SWITCH_ENGAGED' : 'KILL_SWITCH_RELEASED',
+      stopAll ? 'BLOCKED' : 'INFO',
+      stopReason || (stopAll ? 'Emergency stop enabled' : 'Operations resumed')
+    );
+    const ctrl = await getUserControls(user.email);
+    res.json({ ok: true, ...ctrl, secretScannerEnabled: true, branchOnlyEnforced: true });
+  } catch (err) {
+    res.status(500).json({ error: 'Failed to toggle kill switch', detail: err.message });
+  }
+});
+
+app.post('/api/guardrails/policy', async (req, res) => {
+  try {
+    const user = getIapUser(req);
+    const incoming = req.body?.policy || {};
+    const ctrl = await getUserControls(user.email);
+    const merged = {
+      ...ctrl.policy,
+      ...(incoming.readMemoryAndRepo ? { readMemoryAndRepo: incoming.readMemoryAndRepo } : {}),
+      ...(incoming.dispatchWorker ? { dispatchWorker: incoming.dispatchWorker } : {}),
+      ...(incoming.commitAgentBranch ? { commitAgentBranch: incoming.commitAgentBranch } : {}),
+      pushMainBranch: 'DENY',
+    };
+    const updatedAt = new Date().toISOString();
+    await db.collection(CONTROLS_COL).doc(getWorkspaceDocId(user.email)).set(
+      { owner: user.email, policy: merged, updatedAt },
+      { merge: true }
+    );
+    await logAuditEvent(user.email, 'POLICY_UPDATED', 'INFO', JSON.stringify(merged));
+    res.json({
+      ok: true,
+      ...ctrl,
+      policy: merged,
+      updatedAt,
+      secretScannerEnabled: true,
+      branchOnlyEnforced: true,
+    });
+  } catch (err) {
+    res.status(500).json({ error: 'Failed to update policy', detail: err.message });
+  }
+});
+
+app.get('/api/guardrails/audit', async (req, res) => {
+  try {
+    const user = getIapUser(req);
+    const snap = await db
+      .collection(AUDIT_COL)
+      .where('owner', '==', user.email)
+      .limit(40)
+      .get();
+    const entries = snap.docs
+      .map((d) => d.data())
+      .sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)));
+    res.json({ ok: true, entries });
+  } catch (err) {
+    res.status(500).json({ error: 'Failed to load audit log', detail: err.message });
+  }
+});
+
+app.get('/api/factory/tickets', async (req, res) => {
+  try {
+    const user = getIapUser(req);
+    const project = String(req.query.project || '').trim();
+    const snap = await db
+      .collection(TICKETS_COL)
+      .where('owner', '==', user.email)
+      .limit(50)
+      .get();
+    let tickets = snap.docs
+      .map((d) => d.data())
+      .sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)));
+    if (project) {
+      tickets = tickets.filter((t) => t.project === project);
+    }
+    res.json({ ok: true, tickets });
+  } catch (err) {
+    res.status(500).json({ error: 'Failed to list tickets', detail: err.message });
+  }
+});
+
+app.post('/api/factory/tickets', async (req, res) => {
+  try {
+    const user = getIapUser(req);
+    const { project = 'general', title = '', outcome = '', constraints = '', verify = '', budget = '' } = req.body || {};
+    const missing = [];
+    if (!String(title).trim()) missing.push('title');
+    if (!String(outcome).trim()) missing.push('outcome');
+    if (!String(constraints).trim()) missing.push('constraints');
+    if (!String(verify).trim()) missing.push('verify');
+    if (!String(budget).trim()) missing.push('budget');
+    if (missing.length > 0) {
+      await logAuditEvent(user.email, 'TICKET_REJECTED', 'BLOCKED', `Missing fields: ${missing.join(', ')}`);
+      return res.status(400).json({ error: `4-Field Ticket Contract violation: missing ${missing.join(', ')}` });
+    }
+
+    const ticketId = `T-${Date.now().toString().slice(-5)}`;
+    const ticket = {
+      ticketId,
+      owner: user.email,
+      project: String(project).trim() || 'general',
+      title: String(title).trim(),
+      outcome: String(outcome).trim(),
+      constraints: String(constraints).trim(),
+      verify: String(verify).trim(),
+      budget: String(budget).trim(),
+      status: 'queued',
+      createdAt: new Date().toISOString(),
+    };
+    await db.collection(TICKETS_COL).doc(ticketId).set(ticket);
+    await logAuditEvent(user.email, 'TICKET_CREATED', 'ALLOWED', `${ticketId} (${ticket.project}): ${ticket.title}`);
+    res.status(201).json({ ok: true, ticket });
+  } catch (err) {
+    res.status(500).json({ error: 'Failed to create ticket', detail: err.message });
+  }
+});
+
+app.post('/api/factory/review', async (req, res) => {
+  try {
+    const user = getIapUser(req);
+    const ctrl = await getUserControls(user.email);
+    if (ctrl.stopAll) {
+      return res.status(423).json({ error: 'STOP kill switch is active. Release it in Guardrails to run reviews.' });
+    }
+    const { ticketSummary = '', diffText = '' } = req.body || {};
+    if (!String(ticketSummary).trim() || !String(diffText).trim()) {
+      return res.status(400).json({ error: 'Both ticketSummary and diffText are required.' });
+    }
+    const secretHits = scanForSecrets(diffText);
+    if (secretHits.length > 0) {
+      await logAuditEvent(user.email, 'REVIEW_SECRET_BLOCKED', 'BLOCKED', `Secrets detected: ${secretHits.join(', ')}`);
+      return res.json({
+        ok: true,
+        verdict: 'FAIL',
+        model: 'control-plane-scanner',
+        findings: `FAIL\nPre-commit secret scanner detected raw credentials: ${secretHits.join(', ')}. Remove secrets before merging.`,
+      });
+    }
+    if (!GEMINI_API_KEY) {
+      return res.status(400).json({ error: 'GEMINI_API_KEY is not configured on Cloud Run.' });
+    }
+    const prompt = `You are a fresh-context code reviewer. You did NOT write this change and have zero access to the worker's reasoning.
+Ticket:
+${String(ticketSummary).slice(0, 3000)}
+
+Diff / Output:
+${String(diffText).slice(0, 20000)}
+
+Answer one question: what would someone relying on this change implement or test wrongly?
+Check: constraints respected, no tests weakened or deleted, no unrelated edits, no hardcoded secrets.
+Reply strictly starting with PASS or FAIL on line 1, followed by at most 5 concise file:line items.`;
+
+    const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
+      GEMINI_MODEL
+    )}:generateContent?key=${encodeURIComponent(GEMINI_API_KEY)}`;
+    const apiRes = await fetch(endpoint, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ contents: [{ role: 'user', parts: [{ text: prompt }] }] }),
+    });
+    if (!apiRes.ok) {
+      const errTxt = await apiRes.text();
+      throw new Error(`Reviewer API ${apiRes.status}: ${errTxt.slice(0, 200)}`);
+    }
+    const data = await apiRes.json();
+    const findings = (data?.candidates?.[0]?.content?.parts || [])
+      .map((p) => p.text || '')
+      .join('\n')
+      .trim();
+    const verdict = /^PASS\b/i.test(findings) ? 'PASS' : 'FAIL';
+    await logAuditEvent(user.email, 'FRESH_REVIEW', verdict === 'PASS' ? 'ALLOWED' : 'BLOCKED', `Verdict: ${verdict}`);
+    res.json({ ok: true, verdict, model: GEMINI_MODEL, findings });
+  } catch (err) {
+    res.status(500).json({ error: 'Fresh reviewer failed', detail: err.message });
   }
 });
 

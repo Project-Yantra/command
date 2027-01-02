@@ -1,0 +1,524 @@
+import React, { useEffect, useState } from 'react';
+import {
+  AuditLogEntry,
+  createFactoryTicket,
+  FactoryTicket,
+  FreshReviewResult,
+  getGuardrailsStatus,
+  GuardrailsStatus,
+  listAuditLog,
+  listFactoryTickets,
+  runFreshReviewer,
+  toggleKillSwitch,
+  ToolPolicyConfig,
+  updateToolPolicy,
+} from '../lib/guardrailsBridge';
+import {
+  AlertOctagon,
+  CheckCircle2,
+  ClipboardCheck,
+  FileSearch,
+  Loader2,
+  RefreshCw,
+  ScrollText,
+  ShieldAlert,
+  ShieldCheck,
+  X,
+} from 'lucide-react';
+
+interface GuardrailsModalProps {
+  onClose: () => void;
+  onKillSwitchChanged: (stopped: boolean) => void;
+}
+
+type GuardrailsTab = 'CONTROLS' | 'TICKETS' | 'REVIEWER' | 'AUDIT';
+
+export const GuardrailsModal: React.FC<GuardrailsModalProps> = ({
+  onClose,
+  onKillSwitchChanged,
+}) => {
+  const [tab, setTab] = useState<GuardrailsTab>('CONTROLS');
+  const [status, setStatus] = useState<GuardrailsStatus | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  // Tickets state
+  const [tickets, setTickets] = useState<FactoryTicket[]>([]);
+  const [tProject, setTProject] = useState('sutra-intranet');
+  const [tTitle, setTTitle] = useState('');
+  const [tOutcome, setTOutcome] = useState('');
+  const [tConstraints, setTConstraints] = useState('Do not touch main branch or production secrets.');
+  const [tVerify, setTVerify] = useState('npm run build');
+  const [tBudget, setTBudget] = useState('30 min, 3 tries, max 500 lines');
+  const [savingTicket, setSavingTicket] = useState(false);
+
+  // Reviewer state
+  const [revTicket, setRevTicket] = useState('');
+  const [revDiff, setRevDiff] = useState('');
+  const [reviewing, setReviewing] = useState(false);
+  const [reviewResult, setReviewResult] = useState<FreshReviewResult | null>(null);
+
+  // Audit state
+  const [auditEntries, setAuditEntries] = useState<AuditLogEntry[]>([]);
+
+  const loadAll = async () => {
+    setLoading(true);
+    setError(null);
+    try {
+      const [st, tRes, aRes] = await Promise.all([
+        getGuardrailsStatus(),
+        listFactoryTickets(),
+        listAuditLog(),
+      ]);
+      setStatus(st);
+      onKillSwitchChanged(st.stopAll);
+      setTickets(tRes.tickets || []);
+      setAuditEntries(aRes.entries || []);
+    } catch (e: unknown) {
+      setError(e instanceof Error ? e.message : 'Failed to load guardrails');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    loadAll();
+  }, []);
+
+  const handleToggleStop = async () => {
+    if (!status) return;
+    setError(null);
+    try {
+      const next = !status.stopAll;
+      const updated = await toggleKillSwitch(
+        next,
+        next ? 'Manual emergency halt from Yantra Command' : 'Resumed by operator'
+      );
+      setStatus(updated);
+      onKillSwitchChanged(updated.stopAll);
+      const aRes = await listAuditLog();
+      setAuditEntries(aRes.entries || []);
+    } catch (e: unknown) {
+      setError(e instanceof Error ? e.message : 'Failed to toggle STOP switch');
+    }
+  };
+
+  const handlePolicyChange = async (
+    key: keyof Omit<ToolPolicyConfig, 'pushMainBranch'>,
+    value: 'ALLOW' | 'ASK' | 'DENY'
+  ) => {
+    setError(null);
+    try {
+      const updated = await updateToolPolicy({ [key]: value });
+      setStatus(updated);
+    } catch (e: unknown) {
+      setError(e instanceof Error ? e.message : 'Failed to update policy');
+    }
+  };
+
+  const handleCreateTicket = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!tTitle.trim() || !tOutcome.trim() || !tConstraints.trim() || !tVerify.trim() || !tBudget.trim()) {
+      setError('All 4 ticket fields (Outcome, Constraints, Verify, Budget) + Title are mandatory.');
+      return;
+    }
+    setSavingTicket(true);
+    setError(null);
+    try {
+      await createFactoryTicket({
+        project: tProject.trim() || 'general',
+        title: tTitle.trim(),
+        outcome: tOutcome.trim(),
+        constraints: tConstraints.trim(),
+        verify: tVerify.trim(),
+        budget: tBudget.trim(),
+      });
+      setTTitle('');
+      setTOutcome('');
+      const [tRes, aRes] = await Promise.all([listFactoryTickets(), listAuditLog()]);
+      setTickets(tRes.tickets || []);
+      setAuditEntries(aRes.entries || []);
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : 'Failed to create ticket');
+    } finally {
+      setSavingTicket(false);
+    }
+  };
+
+  const handleRunReview = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!revTicket.trim() || !revDiff.trim()) {
+      setError('Provide both the ticket summary and the diff/code to review.');
+      return;
+    }
+    setReviewing(true);
+    setError(null);
+    setReviewResult(null);
+    try {
+      const res = await runFreshReviewer({
+        ticketSummary: revTicket.trim(),
+        diffText: revDiff.trim(),
+      });
+      setReviewResult(res);
+      const aRes = await listAuditLog();
+      setAuditEntries(aRes.entries || []);
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : 'Fresh reviewer failed');
+    } finally {
+      setReviewing(false);
+    }
+  };
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-masi/60 p-3 backdrop-blur-sm">
+      <div className="flex max-h-[90vh] w-full max-w-3xl flex-col overflow-hidden rounded-xl border border-rudraksha/30 bg-shweta shadow-2xl">
+        {/* Header */}
+        <div className="flex items-center justify-between border-b border-rudraksha/20 bg-vibhuti px-4 py-3">
+          <div className="flex items-center gap-2">
+            {status?.stopAll ? (
+              <ShieldAlert className="h-5 w-5 text-terracotta" />
+            ) : (
+              <ShieldCheck className="h-5 w-5 text-sage" />
+            )}
+            <div>
+              <h2 className="font-serif text-lg font-bold text-masi">
+                Stage 5A Guardrails &amp; Software Factory
+              </h2>
+              <p className="font-telemetry text-[10px] uppercase text-rudraksha">
+                Code-Enforced Control Plane • Zero-Secret Hygiene • 4-Field Ticket Contract
+              </p>
+            </div>
+          </div>
+          <div className="flex items-center gap-1.5">
+            <button
+              onClick={loadAll}
+              className="rounded border border-rudraksha/25 bg-shweta p-1.5 text-masi hover:border-sage"
+              title="Refresh"
+            >
+              <RefreshCw className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} />
+            </button>
+            <button
+              onClick={onClose}
+              className="rounded border border-rudraksha/25 bg-shweta p-1.5 text-masi hover:border-terracotta"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </div>
+        </div>
+
+        {/* Tabs */}
+        <div className="flex flex-wrap gap-1 border-b border-rudraksha/15 bg-vibhuti/40 px-4 py-2 font-telemetry text-xs">
+          {(
+            [
+              { id: 'CONTROLS', label: 'Kill Switch & Policy' },
+              { id: 'TICKETS', label: `4-Field Tickets (${tickets.length})` },
+              { id: 'REVIEWER', label: 'Fresh Reviewer' },
+              { id: 'AUDIT', label: `Audit Log (${auditEntries.length})` },
+            ] as Array<{ id: GuardrailsTab; label: string }>
+          ).map((t) => (
+            <button
+              key={t.id}
+              onClick={() => setTab(t.id)}
+              className={`rounded px-3 py-1.5 font-bold transition ${
+                tab === t.id
+                  ? 'bg-masi text-shweta'
+                  : 'text-rudraksha hover:bg-shweta hover:text-masi'
+              }`}
+            >
+              {t.label}
+            </button>
+          ))}
+        </div>
+
+        {/* Body */}
+        <div className="flex-1 overflow-y-auto p-4 space-y-4">
+          {error && (
+            <div className="rounded border border-terracotta/40 bg-terracotta/10 px-3 py-2 font-telemetry text-xs text-terracotta">
+              {error}
+            </div>
+          )}
+
+          {tab === 'CONTROLS' && status && (
+            <div className="space-y-4">
+              {/* Kill Switch Card */}
+              <div
+                className={`rounded-lg border p-4 ${
+                  status.stopAll
+                    ? 'border-terracotta bg-terracotta/10'
+                    : 'border-sage/40 bg-sage/5'
+                }`}
+              >
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <div className="flex items-center gap-2 font-telemetry text-xs font-bold uppercase">
+                      <AlertOctagon
+                        className={`h-4 w-4 ${
+                          status.stopAll ? 'text-terracotta' : 'text-sage'
+                        }`}
+                      />
+                      {status.stopAll
+                        ? 'EMERGENCY STOP ACTIVE — ALL WORKERS & COMMITS HALTED'
+                        : 'CONTROL PLANE ARMED — GUARDRAILS ENFORCED'}
+                    </div>
+                    <p className="mt-1 text-xs text-rudraksha">
+                      Checked in Firestore before every Python Worker dispatch, branch commit, and autonomous ticket execution.
+                    </p>
+                  </div>
+                  <button
+                    onClick={handleToggleStop}
+                    className={`rounded px-4 py-2 font-telemetry text-xs font-bold uppercase text-shweta ${
+                      status.stopAll
+                        ? 'bg-sage hover:opacity-90'
+                        : 'bg-terracotta hover:opacity-90'
+                    }`}
+                  >
+                    {status.stopAll ? 'Resume Operations' : 'STOP ALL NOW'}
+                  </button>
+                </div>
+              </div>
+
+              {/* Hardcoded Security Invariants */}
+              <div className="grid gap-3 sm:grid-cols-2">
+                <div className="rounded border border-rudraksha/20 bg-vibhuti/40 p-3">
+                  <div className="font-telemetry text-xs font-bold text-masi">
+                    Pre-Commit Secret Scanner: ACTIVE
+                  </div>
+                  <p className="mt-1 text-xs text-rudraksha">
+                    Blocks any commit or worker script containing raw GitHub PATs, Gemini/OpenRouter keys, AWS keys, or private PEM blocks.
+                  </p>
+                </div>
+                <div className="rounded border border-rudraksha/20 bg-vibhuti/40 p-3">
+                  <div className="font-telemetry text-xs font-bold text-masi">
+                    Branch-Only Writes: ENFORCED
+                  </div>
+                  <p className="mt-1 text-xs text-rudraksha">
+                    Autonomous and chat commits are restricted to <code>agent/*</code> and <code>night/*</code> branches. Direct pushes to <code>main</code> are hard-denied.
+                  </p>
+                </div>
+              </div>
+
+              {/* Tool Policy Matrix */}
+              <div className="rounded border border-rudraksha/20 bg-shweta p-3">
+                <h3 className="mb-2 font-telemetry text-xs font-bold uppercase text-rudraksha">
+                  Allow / Ask / Deny Tool Policy
+                </h3>
+                <div className="space-y-2 text-xs">
+                  {(
+                    [
+                      { key: 'readMemoryAndRepo', label: 'Read Warm Memory & GitHub Repos' },
+                      { key: 'dispatchWorker', label: 'Dispatch Cloud Run Python Worker' },
+                      { key: 'commitAgentBranch', label: 'Commit to agent/* or night/* Branch' },
+                    ] as Array<{ key: keyof Omit<ToolPolicyConfig, 'pushMainBranch'>; label: string }>
+                  ).map((row) => (
+                    <div
+                      key={row.key}
+                      className="flex items-center justify-between border-b border-rudraksha/10 pb-2 last:border-0 last:pb-0"
+                    >
+                      <span className="font-medium text-masi">{row.label}</span>
+                      <select
+                        value={status.policy[row.key]}
+                        onChange={(e) =>
+                          handlePolicyChange(
+                            row.key,
+                            e.target.value as 'ALLOW' | 'ASK' | 'DENY'
+                          )
+                        }
+                        className="rounded border border-rudraksha/25 bg-vibhuti/60 px-2 py-1 font-telemetry text-[11px] font-bold text-masi"
+                      >
+                        <option value="ALLOW">ALLOW</option>
+                        <option value="ASK">ASK</option>
+                        <option value="DENY">DENY</option>
+                      </select>
+                    </div>
+                  ))}
+                  <div className="flex items-center justify-between pt-1">
+                    <span className="font-medium text-masi">Direct Push to main / master</span>
+                    <span className="rounded bg-terracotta/15 px-2 py-0.5 font-telemetry text-[10px] font-bold text-terracotta">
+                      HARD DENY
+                    </span>
+                  </div>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {tab === 'TICKETS' && (
+            <div className="space-y-4">
+              <form onSubmit={handleCreateTicket} className="space-y-2.5 rounded border border-rudraksha/20 bg-vibhuti/40 p-3">
+                <div className="flex items-center gap-1.5 font-telemetry text-xs font-bold uppercase text-masi">
+                  <ClipboardCheck className="h-4 w-4 text-sage" />
+                  New 4-Field Software Factory Ticket
+                </div>
+                <div className="grid gap-2 sm:grid-cols-2">
+                  <input
+                    value={tProject}
+                    onChange={(e) => setTProject(e.target.value)}
+                    placeholder="Project slug (e.g., sutra-intranet)"
+                    className="rounded border border-rudraksha/25 bg-shweta px-2.5 py-1.5 text-xs text-masi"
+                  />
+                  <input
+                    value={tTitle}
+                    onChange={(e) => setTTitle(e.target.value)}
+                    placeholder="Ticket title (e.g., Generate CMS skeleton)"
+                    className="rounded border border-rudraksha/25 bg-shweta px-2.5 py-1.5 text-xs text-masi"
+                  />
+                </div>
+                <input
+                  value={tOutcome}
+                  onChange={(e) => setTOutcome(e.target.value)}
+                  placeholder="1. OUTCOME (exact target state, not an activity)"
+                  className="w-full rounded border border-rudraksha/25 bg-shweta px-2.5 py-1.5 text-xs text-masi"
+                />
+                <input
+                  value={tConstraints}
+                  onChange={(e) => setTConstraints(e.target.value)}
+                  placeholder="2. CONSTRAINTS (forbidden paths & rules)"
+                  className="w-full rounded border border-rudraksha/25 bg-shweta px-2.5 py-1.5 text-xs text-masi"
+                />
+                <div className="grid gap-2 sm:grid-cols-2">
+                  <input
+                    value={tVerify}
+                    onChange={(e) => setTVerify(e.target.value)}
+                    placeholder="3. VERIFY (deterministic exit 0 command)"
+                    className="rounded border border-rudraksha/25 bg-shweta px-2.5 py-1.5 font-telemetry text-xs text-masi"
+                  />
+                  <input
+                    value={tBudget}
+                    onChange={(e) => setTBudget(e.target.value)}
+                    placeholder="4. BUDGET (time, tries, max diff lines)"
+                    className="rounded border border-rudraksha/25 bg-shweta px-2.5 py-1.5 font-telemetry text-xs text-masi"
+                  />
+                </div>
+                <button
+                  type="submit"
+                  disabled={savingTicket}
+                  className="inline-flex items-center gap-1.5 rounded bg-masi px-3.5 py-1.5 font-telemetry text-xs font-bold uppercase text-shweta hover:bg-terracotta disabled:opacity-50"
+                >
+                  {savingTicket && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                  Queue Validated Ticket
+                </button>
+              </form>
+
+              <div className="space-y-2">
+                {tickets.length === 0 ? (
+                  <p className="py-4 text-center font-telemetry text-xs text-rudraksha">
+                    No Software Factory tickets queued yet.
+                  </p>
+                ) : (
+                  tickets.map((t) => (
+                    <div
+                      key={t.ticketId}
+                      className="rounded border border-rudraksha/20 bg-shweta p-3 text-xs"
+                    >
+                      <div className="flex items-center justify-between font-telemetry">
+                        <span className="font-bold text-masi">
+                          {t.ticketId} • {t.title}
+                        </span>
+                        <span className="rounded bg-vibhuti px-2 py-0.5 text-[10px] uppercase text-rudraksha">
+                          {t.project} • {t.status}
+                        </span>
+                      </div>
+                      <div className="mt-1.5 space-y-0.5 text-[11px] text-rudraksha">
+                        <div><strong>Outcome:</strong> {t.outcome}</div>
+                        <div><strong>Constraints:</strong> {t.constraints}</div>
+                        <div><strong>Verify:</strong> <code>{t.verify}</code> • <strong>Budget:</strong> {t.budget}</div>
+                      </div>
+                    </div>
+                  ))
+                )}
+              </div>
+            </div>
+          )}
+
+          {tab === 'REVIEWER' && (
+            <form onSubmit={handleRunReview} className="space-y-3">
+              <div className="rounded border border-sage/30 bg-sage/5 p-3 text-xs text-masi">
+                <div className="flex items-center gap-1.5 font-bold">
+                  <FileSearch className="h-4 w-4 text-sage" />
+                  Fresh-Context Reviewer Pass
+                </div>
+                <p className="mt-1 text-rudraksha">
+                  Zero access to worker reasoning. Sees ONLY the ticket and git diff, answering: <em>"What would someone relying on this change implement or test wrongly?"</em>
+                </p>
+              </div>
+              <textarea
+                rows={3}
+                value={revTicket}
+                onChange={(e) => setRevTicket(e.target.value)}
+                placeholder="Paste ticket Outcome, Constraints & Verify..."
+                className="w-full rounded border border-rudraksha/25 bg-shweta p-2.5 text-xs text-masi"
+              />
+              <textarea
+                rows={6}
+                value={revDiff}
+                onChange={(e) => setRevDiff(e.target.value)}
+                placeholder="Paste git diff or generated code/HTML..."
+                className="w-full rounded border border-rudraksha/25 bg-shweta p-2.5 font-telemetry text-xs text-masi"
+              />
+              <button
+                type="submit"
+                disabled={reviewing}
+                className="inline-flex items-center gap-1.5 rounded bg-masi px-4 py-2 font-telemetry text-xs font-bold uppercase text-shweta hover:bg-terracotta disabled:opacity-50"
+              >
+                {reviewing ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <CheckCircle2 className="h-3.5 w-3.5" />}
+                {reviewing ? 'Running Fresh Review...' : 'Run Fresh PASS / FAIL Review'}
+              </button>
+              {reviewResult && (
+                <div
+                  className={`rounded border p-3 font-telemetry text-xs ${
+                    reviewResult.verdict === 'PASS'
+                      ? 'border-sage bg-sage/10 text-masi'
+                      : 'border-terracotta bg-terracotta/10 text-masi'
+                  }`}
+                >
+                  <div className="font-bold">
+                    VERDICT: {reviewResult.verdict} ({reviewResult.model})
+                  </div>
+                  <pre className="mt-1.5 whitespace-pre-wrap text-[11px]">{reviewResult.findings}</pre>
+                </div>
+              )}
+            </form>
+          )}
+
+          {tab === 'AUDIT' && (
+            <div className="space-y-2">
+              <div className="flex items-center gap-1.5 font-telemetry text-xs font-bold uppercase text-rudraksha">
+                <ScrollText className="h-4 w-4" />
+                Immutable Control-Plane Audit Ledger
+              </div>
+              {auditEntries.length === 0 ? (
+                <p className="py-4 text-center font-telemetry text-xs text-rudraksha">
+                  No guardrail events logged yet.
+                </p>
+              ) : (
+                auditEntries.map((a) => (
+                  <div
+                    key={a.id}
+                    className="flex flex-wrap items-center justify-between gap-2 rounded border border-rudraksha/15 bg-vibhuti/40 px-3 py-2 font-telemetry text-[11px]"
+                  >
+                    <div>
+                      <span
+                        className={`mr-2 rounded px-1.5 py-0.5 text-[10px] font-bold ${
+                          a.status === 'BLOCKED'
+                            ? 'bg-terracotta/20 text-terracotta'
+                            : a.status === 'ALLOWED'
+                            ? 'bg-sage/20 text-sage'
+                            : 'bg-masi/10 text-masi'
+                        }`}
+                      >
+                        {a.status}
+                      </span>
+                      <span className="font-bold text-masi">{a.action}</span>
+                      <span className="ml-2 text-rudraksha">{a.detail}</span>
+                    </div>
+                    <span className="text-[10px] text-rudraksha">{a.createdAt}</span>
+                  </div>
+                ))
+              )}
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+};

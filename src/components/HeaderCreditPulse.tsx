@@ -14,9 +14,11 @@ import {
   GitBranch,
   Database,
   Cpu,
+  ShieldAlert,
+  ShieldCheck,
 } from 'lucide-react';
 
-const PLATFORM_BADGE = 'v2.8.0 • STAGE 4';
+const PLATFORM_BADGE = 'v2.9.0 • STAGE 5A';
 
 interface HeaderCreditPulseProps {
   mudra: MudraState;
@@ -29,6 +31,8 @@ interface HeaderCreditPulseProps {
   onOpenRepoExplorer: () => void;
   onOpenWarmMemory: () => void;
   onOpenPythonWorker: () => void;
+  onOpenGuardrails: () => void;
+  killSwitchActive: boolean;
   onToggleFlightMode: () => void;
   onSyncNow: () => void;
   onExportBackup: () => void;
@@ -50,6 +54,8 @@ export const HeaderCreditPulse: React.FC<HeaderCreditPulseProps> = ({
   onOpenRepoExplorer,
   onOpenWarmMemory,
   onOpenPythonWorker,
+  onOpenGuardrails,
+  killSwitchActive,
   onToggleFlightMode,
   onSyncNow,
   onExportBackup,
@@ -134,6 +140,24 @@ export const HeaderCreditPulse: React.FC<HeaderCreditPulseProps> = ({
           >
             <Cpu className="h-3.5 w-3.5 text-agni" />
             <span>Worker</span>
+          </button>
+          <button
+            onClick={onOpenGuardrails}
+            className={`inline-flex items-center gap-1 rounded border px-2 py-1 font-telemetry text-[11px] font-bold transition ${
+              killSwitchActive
+                ? 'border-terracotta bg-terracotta text-shweta'
+                : 'border-sage/40 bg-sage/10 text-sage hover:border-sage'
+            }`}
+            title="Stage 5A Guardrails, Kill Switch & 4-Field Tickets"
+          >
+            {killSwitchActive ? (
+              <ShieldAlert className="h-3.5 w-3.5" />
+            ) : (
+              <ShieldCheck className="h-3.5 w-3.5" />
+            )}
+            <span className="hidden sm:inline">
+              {killSwitchActive ? 'STOPPED' : 'Guardrails'}
+            </span>
           </button>
 
           <button
