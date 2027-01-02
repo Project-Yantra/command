@@ -91,3 +91,14 @@ export function uploadToDrive(params: {
     body: JSON.stringify(params),
   });
 }
+
+export function auditWorkingFiles(): Promise<{
+  ok: boolean;
+  itemsScanned: number;
+  filename: string;
+  subpath: string;
+  webViewLink: string;
+  preview: string;
+}> {
+  return driveFetch('/api/drive/audit-working', { method: 'POST' });
+}

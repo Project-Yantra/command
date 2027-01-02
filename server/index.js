@@ -12,7 +12,7 @@ const DIST_DIR = path.resolve(__dirname, '..', 'dist');
 
 const app = express();
 const PORT = parseInt(process.env.PORT || '8080', 10);
-const APP_VERSION = '3.5.0';
+const APP_VERSION = '3.5.1';
 const DEFAULT_HARNESS = 'antigravity';
 const ALLOWED_STATUSES = new Set(['queued', 'running', 'completed', 'failed']);
 
@@ -2884,6 +2884,106 @@ app.get('/api/drive/list', async (req, res) => {
     res.json({ ok: true, root, subpath, folderId: targetFolderId, count: items.length, items });
   } catch (err) {
     res.status(500).json({ error: 'Failed to list Drive folder', detail: err.message });
+  }
+});
+
+app.post('/api/drive/audit-working', async (req, res) => {
+  try {
+    const user = getIapUser(req);
+    const accessToken = await getValidDriveAccessToken(user.email);
+
+    // Strictly read-only 2-level inventory of Sutra Projects Working Files
+    const topItems = await listDriveFolderItems(accessToken, DRIVE_WORKING_ROOT_ID, 60);
+    const inventoryLines = [];
+    let totalItems = 0;
+
+    for (const item of topItems) {
+      totalItems += 1;
+      const mod = item.modifiedTime ? item.modifiedTime.slice(0, 10) : 'unknown';
+      const kind = item.isFolder ? '[FOLDER]' : '[FILE]';
+      inventoryLines.push(`- ${kind} ${item.name} (modified: ${mod})`);
+
+      if (item.isFolder && totalItems < 200) {
+        try {
+          const children = await listDriveFolderItems(accessToken, item.id, 30);
+          for (const child of children) {
+            totalItems += 1;
+            const cMod = child.modifiedTime ? child.modifiedTime.slice(0, 10) : 'unknown';
+            const cKind = child.isFolder ? '[FOLDER]' : '[FILE]';
+            inventoryLines.push(`  - ${cKind} ${child.name} (modified: ${cMod})`);
+          }
+        } catch (subErr) {
+          inventoryLines.push(`  - [UNREADABLE] ${subErr.message}`);
+        }
+      }
+    }
+
+    const todayIso = new Date().toISOString().slice(0, 10);
+    const inventoryBlock = inventoryLines.length > 0 ? inventoryLines.join('\n') : '(Folder is currently empty.)';
+
+    let reportMd = '';
+    if (GEMINI_API_KEY && inventoryLines.length > 0) {
+      const prompt = [
+        'You are Yantra Command running a strictly READ-ONLY audit of the legacy staging folder "Sutra Projects Working Files".',
+        'Produce a crisp, actionable Markdown report with these exact sections:',
+        '1. **Executive Summary** (total items scanned, overall clutter assessment)',
+        '2. **Move to Sutra_Workspace** (specific files/folders worth migrating, with exact target path under 01_Brand_Assets, 02_Sutra_CMS/{sutra-hub,saamya,vayga,yantra,akrti,medhava-ai,anchor}, or 03_Artifacts_Library)',
+        '3. **Keep in Archive / Staging** (reference items to park in 99_Archive)',
+        '4. **Safe to Prune / Delete** (duplicates, old build zips, superseded drafts)',
+        '5. **Raw Scanned Tree** (brief grouped reference)',
+        '',
+        'Inventory (2 levels deep):',
+        inventoryBlock,
+      ].join('\n');
+
+      const gRes = await fetch(
+        `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(GEMINI_MODEL)}:generateContent?key=${encodeURIComponent(GEMINI_API_KEY)}`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            contents: [{ role: 'user', parts: [{ text: prompt }] }],
+          }),
+        }
+      );
+      const gData = await gRes.json();
+      if (gRes.ok) {
+        reportMd =
+          gData?.candidates?.[0]?.content?.parts
+            ?.map((p) => p.text || '')
+            .join('\n')
+            .trim() || '';
+      }
+    }
+
+    if (!reportMd) {
+      reportMd = `# Working Files Read-Only Audit (${todayIso})\n\nScanned **${totalItems}** item(s) across **Sutra Projects Working Files**.\n\n## Scanned Inventory\n\n${inventoryBlock}\n`;
+    }
+
+    const filename = `working-files-audit-${todayIso}.md`;
+    const targetFolderId = await resolveDriveSubpath(accessToken, DRIVE_WORKSPACE_ROOT_ID, '00_Inbox', true);
+    const uploaded = await uploadTextFileToDrive(accessToken, targetFolderId, filename, reportMd, 'text/markdown');
+
+    await saveWarmMemoryFromChat(
+      user.email,
+      'sutra-intranet',
+      `Working Files Audit (${todayIso})`,
+      reportMd,
+      ['drive-audit', 'working-files', 'cleanup']
+    );
+
+    await logAuditEvent(user.email, 'DRIVE_AUDIT_WORKING', 'ALLOWED', `${totalItems} items -> 00_Inbox/${uploaded.name}`);
+    return res.json({
+      ok: true,
+      itemsScanned: totalItems,
+      filename: uploaded.name,
+      subpath: '00_Inbox',
+      webViewLink: uploaded.webViewLink,
+      preview: reportMd.slice(0, 600),
+    });
+  } catch (err) {
+    console.error('[POST /api/drive/audit-working] Error:', err.message);
+    return res.status(500).json({ error: 'Failed to audit Working Files', detail: err.message });
   }
 });
 

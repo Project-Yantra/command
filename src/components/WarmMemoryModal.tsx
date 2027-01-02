@@ -11,6 +11,7 @@ import {
   WarmMemoryHit,
 } from '../lib/warmMemoryBridge';
 import { uploadToDrive } from '../lib/driveBridge';
+import { composeYantraPdfHtml, openYantraPdfPrintWindow } from '../lib/yantraPdfComposer';
 import {
   ArrowLeft,
   Check,
@@ -18,8 +19,10 @@ import {
   Database,
   Download,
   Eye,
+  FileText,
   HardDrive,
   Loader2,
+  Printer,
   PlusCircle,
   RefreshCw,
   Search,
@@ -166,6 +169,45 @@ export const WarmMemoryModal: React.FC<WarmMemoryModalProps> = ({ onClose }) => 
       setTimeout(() => setCopiedId((prev) => (prev === docId ? null : prev)), 2000);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to copy document');
+    } finally {
+      setBusyDocId(null);
+    }
+  };
+
+  const handleExportYantraPdf = async (docId: string, preloaded?: WarmMemoryFullDoc) => {
+    setBusyDocId(docId);
+    setError(null);
+    try {
+      const full = preloaded || (await getWarmMemoryDoc(docId));
+      openYantraPdfPrintWindow(full.stitchedContent || full.content, {
+        title: full.title,
+        project: full.project,
+        dateIso: (full.createdAt || '').slice(0, 10) || undefined,
+      });
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to open Yantra PDF');
+    } finally {
+      setBusyDocId(null);
+    }
+  };
+
+  const handleSaveYantraPdfHtmlToDrive = async (docId: string, preloaded?: WarmMemoryFullDoc) => {
+    setBusyDocId(docId);
+    setError(null);
+    setDriveNotice(null);
+    try {
+      const full = preloaded || (await getWarmMemoryDoc(docId));
+      const html = composeYantraPdfHtml(full.stitchedContent || full.content, {
+        title: full.title,
+        project: full.project,
+        dateIso: (full.createdAt || '').slice(0, 10) || undefined,
+      });
+      const filename = slugifyFilename(full.title).replace(/\.md$/, '.yantra-pdf.html');
+      const subpath = full.project === 'sutra-intranet' ? '02_Sutra_CMS/sutra-hub' : '03_Artifacts_Library';
+      const res = await uploadToDrive({ subpath, filename, content: html, mimeType: 'text/html' });
+      setDriveNotice(`Published Yantra PDF HTML to Sutra_Workspace/${subpath}/${res.name}`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to publish Yantra PDF HTML to Drive');
     } finally {
       setBusyDocId(null);
     }
@@ -618,6 +660,24 @@ export const WarmMemoryModal: React.FC<WarmMemoryModalProps> = ({ onClose }) => 
                     >
                       <HardDrive className="h-3.5 w-3.5" />
                       Save to Drive
+                    </button>
+                    <button
+                      onClick={() => handleExportYantraPdf(viewingDoc.docId, viewingDoc)}
+                      disabled={busyDocId === viewingDoc.docId}
+                      className="inline-flex items-center gap-1 rounded border border-terracotta/40 bg-terracotta/10 px-2.5 py-1 font-telemetry text-[11px] font-bold text-terracotta hover:bg-terracotta hover:text-shweta disabled:opacity-40"
+                      title="Open Sutra Print Yantra PDF (EB Garamond + Space Mono)"
+                    >
+                      <Printer className="h-3.5 w-3.5" />
+                      Yantra PDF
+                    </button>
+                    <button
+                      onClick={() => handleSaveYantraPdfHtmlToDrive(viewingDoc.docId, viewingDoc)}
+                      disabled={busyDocId === viewingDoc.docId}
+                      className="inline-flex items-center gap-1 rounded border border-rudraksha/25 bg-shweta px-2.5 py-1 font-telemetry text-[11px] font-bold text-masi hover:border-terracotta hover:text-terracotta disabled:opacity-40"
+                      title="Save print-ready Yantra PDF HTML to Sutra_Workspace"
+                    >
+                      <FileText className="h-3.5 w-3.5" />
+                      Save Print HTML
                     </button>
                     <button
                       onClick={() => handleDownloadFull(viewingDoc.docId, viewingDoc)}

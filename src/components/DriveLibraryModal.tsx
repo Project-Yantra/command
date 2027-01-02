@@ -10,10 +10,12 @@ import {
   Loader2,
   Lock,
   RefreshCw,
+  Sparkles,
   Unlink,
   X,
 } from 'lucide-react';
 import {
+  auditWorkingFiles,
   disconnectDrive,
   DriveItem,
   DriveStatusResponse,
@@ -45,6 +47,8 @@ export const DriveLibraryModal: React.FC<DriveLibraryModalProps> = ({ onClose })
   const [items, setItems] = useState<DriveItem[]>([]);
   const [loadingItems, setLoadingItems] = useState(false);
   const [connecting, setConnecting] = useState(false);
+  const [auditing, setAuditing] = useState(false);
+  const [auditResult, setAuditResult] = useState<{ itemsScanned: number; filename: string; webViewLink: string } | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   const loadStatus = async () => {
@@ -113,6 +117,24 @@ export const DriveLibraryModal: React.FC<DriveLibraryModalProps> = ({ onClose })
       await loadStatus();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to disconnect Drive');
+    }
+  };
+
+  const handleRunWorkingAudit = async () => {
+    setAuditing(true);
+    setError(null);
+    setAuditResult(null);
+    try {
+      const res = await auditWorkingFiles();
+      setAuditResult({
+        itemsScanned: res.itemsScanned,
+        filename: res.filename,
+        webViewLink: res.webViewLink,
+      });
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Working Files audit failed');
+    } finally {
+      setAuditing(false);
     }
   };
 
@@ -256,6 +278,42 @@ export const DriveLibraryModal: React.FC<DriveLibraryModalProps> = ({ onClose })
                   Refresh
                 </button>
               </div>
+
+              {root === 'working' && (
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded border border-terracotta/30 bg-terracotta/5 px-3 py-2">
+                  <div className="text-xs text-masi">
+                    <strong className="font-telemetry text-[11px] uppercase text-terracotta">Read-Only Audit:</strong>{' '}
+                    Scan up to 2 levels deep and generate a Keep / Move / Prune checklist into{' '}
+                    <code>00_Inbox</code> &amp; Warm Memory.
+                  </div>
+                  <button
+                    onClick={handleRunWorkingAudit}
+                    disabled={auditing}
+                    className="inline-flex items-center gap-1.5 rounded bg-masi px-3 py-1.5 font-telemetry text-[11px] font-bold uppercase text-shweta hover:bg-terracotta disabled:opacity-50"
+                  >
+                    {auditing ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Sparkles className="h-3.5 w-3.5" />}
+                    {auditing ? 'Auditing...' : 'Run Read-Only Audit'}
+                  </button>
+                </div>
+              )}
+
+              {auditResult && (
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded border border-sage/40 bg-sage/10 px-3 py-2 font-telemetry text-xs text-sage">
+                  <span>
+                    Scanned <strong>{auditResult.itemsScanned}</strong> item(s) &rarr; saved{' '}
+                    <strong>00_Inbox/{auditResult.filename}</strong> (also indexed in Warm Memory for Yantra PDF).
+                  </span>
+                  <a
+                    href={auditResult.webViewLink}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="inline-flex items-center gap-1 rounded border border-sage/40 bg-shweta px-2 py-0.5 text-[10px] font-bold text-sage hover:bg-sage hover:text-shweta"
+                  >
+                    Open in Drive
+                    <ExternalLink className="h-3 w-3" />
+                  </a>
+                </div>
+              )}
 
               {root === 'workspace' && (
                 <div className="flex flex-wrap gap-1.5">
