@@ -16,6 +16,7 @@ export const NewProjectModal: React.FC<NewProjectModalProps> = ({
   const [tagline, setTagline] = useState('');
   const [repoChoice, setRepoChoice] = useState<string>('NONE');
   const [customRepo, setCustomRepo] = useState('');
+  const [readReposInput, setReadReposInput] = useState('');
   const [repos, setRepos] = useState<AccessibleRepo[]>([]);
   const [loadingRepos, setLoadingRepos] = useState(false);
   const [zdrRequired, setZdrRequired] = useState(false);
@@ -33,6 +34,10 @@ export const NewProjectModal: React.FC<NewProjectModalProps> = ({
     e.preventDefault();
     if (!name.trim()) return;
     const slug = name.trim().toLowerCase().replace(/[^a-z0-9]+/g, '-');
+    const parsedReadRepos = readReposInput
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean);
     const resolvedRepo =
       repoChoice === 'NONE'
         ? 'No GitHub (Drive / Artifacts)'
@@ -46,6 +51,7 @@ export const NewProjectModal: React.FC<NewProjectModalProps> = ({
       name: name.trim(),
       tagline: tagline.trim() || 'Native Yantra Command Project',
       githubRepo: resolvedRepo,
+      readRepos: parsedReadRepos,
       driveFolder: `/Yantra_Command/Artifacts/${slug}/`,
       retrofitStatus: 'NATIVE',
       repoLockMode: 'SAFE_SEQUENTIAL',
@@ -63,7 +69,7 @@ export const NewProjectModal: React.FC<NewProjectModalProps> = ({
         DECISIONS: zdrRequired
           ? '- Enforce OpenRouter ZDR (provider.zdr: true) on all API fallbacks.\n- Default to Safe Sequential repo lock.'
           : '- Stay in chat mode; let Command manage Warm Memory and Python Worker.',
-        AGENTS_MD: 'Keep state Firestore-first, Warm Memory auto-indexed, and zero-CLI deployable.',
+        AGENTS_MD: `Keep state Firestore-first, Warm Memory auto-indexed, and zero-CLI deployable.${parsedReadRepos.length > 0 ? `\n- Read-Only GitHub Repos: ${parsedReadRepos.join(', ')}` : ''}\n- Google Drive: Sutra_Workspace (Read/Write) + Working Files (Read-Only).`,
         BRAND_RULES: zdrRequired
           ? 'B2B airlocked identity (strict separation from personal Sutra branding).'
           : 'Sutra Dhyan Two-Voice (EB Garamond + Space Mono) and Five Mineral Pigments.',
@@ -176,6 +182,21 @@ export const NewProjectModal: React.FC<NewProjectModalProps> = ({
                 className="mt-2 w-full rounded border border-rudraksha/25 bg-shweta px-3 py-2 font-telemetry text-xs text-masi focus:border-sage focus:outline-none"
               />
             )}
+          </div>
+
+          <div>
+            <label className="mb-1 block font-telemetry text-[10px] font-bold uppercase text-rudraksha">
+              Additional Read-Only GitHub Repos (Optional — Hybrid / Intranet)
+            </label>
+            <input
+              value={readReposInput}
+              onChange={(e) => setReadReposInput(e.target.value)}
+              placeholder="e.g. Project-Yantra/command, Project-Yantra/yantra-sdk, Project-Vayga/*"
+              className="w-full rounded border border-rudraksha/25 bg-shweta px-3 py-2 font-telemetry text-xs text-masi focus:border-sage focus:outline-none"
+            />
+            <p className="mt-1 font-telemetry text-[10px] text-sage">
+              Google Drive active automatically: Sutra_Workspace (Read/Write) + Working Files (Read-Only).
+            </p>
           </div>
 
           <div className="grid grid-cols-2 gap-3">

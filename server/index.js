@@ -12,7 +12,7 @@ const DIST_DIR = path.resolve(__dirname, '..', 'dist');
 
 const app = express();
 const PORT = parseInt(process.env.PORT || '8080', 10);
-const APP_VERSION = '3.5.1';
+const APP_VERSION = '3.5.2';
 const DEFAULT_HARNESS = 'antigravity';
 const ALLOWED_STATUSES = new Set(['queued', 'running', 'completed', 'failed']);
 
@@ -1690,6 +1690,34 @@ const CHAT_TOOLS = [
           required: ['repo', 'branch', 'path', 'content', 'message'],
         },
       },
+      {
+        name: 'create_ticket_draft',
+        description:
+          'Create an editable 4-Field Ticket Draft card right inside the chat thread for the user to inspect, modify, and approve before anything is queued or executed. Always recommend the best-fit agent (do NOT default blindly to Hermes).',
+        parameters: {
+          type: 'OBJECT',
+          properties: {
+            title: { type: 'STRING', description: 'Concise ticket title' },
+            recommendedAgent: {
+              type: 'STRING',
+              description: 'One of: HERMES_AUTONOMOUS, DIRECT_KOSH_LLM, PYTHON_WORKER, YANTRA_PDF',
+            },
+            agentRationale: {
+              type: 'STRING',
+              description: 'One clear sentence explaining why this agent/runner fits best instead of alternatives',
+            },
+            providerBucket: {
+              type: 'STRING',
+              description: 'Either ultra (Google AI Ultra / Gemini) or openrouter',
+            },
+            outcome: { type: 'STRING', description: 'Exact deliverable and destination (e.g. Drive path or agent/* PR)' },
+            constraints: { type: 'STRING', description: 'Guardrails, brand rules, read-only repos, or repo/path hints' },
+            verify: { type: 'STRING', description: 'Objective verification checklist for completion' },
+            budget: { type: 'STRING', description: 'Time/try/cost guardrail, e.g. "15 min, 1 try"' },
+          },
+          required: ['title', 'recommendedAgent', 'agentRationale', 'outcome', 'constraints', 'verify', 'budget'],
+        },
+      },
     ],
   },
 ];
@@ -2074,6 +2102,7 @@ app.post('/api/chat/stream', async (req, res) => {
       provider = 'google',
       zdrRequired = false,
       githubRepo = '',
+      readRepos = [],
       attachments = [],
     } = req.body || {};
 
@@ -2092,12 +2121,22 @@ app.post('/api/chat/stream', async (req, res) => {
     const attBlock = buildAttachmentPromptBlock(attachments);
     const fullUserMsg = `${message}${attBlock}`.trim();
 
+    const readReposList = Array.isArray(readRepos) ? readRepos.filter(Boolean).join(', ') : '';
     const systemInstruction = `You are Yantra Command's built-in AI orchestrator for Arvind Bajaj.
-Active Project: ${projectName} (slug: ${projectSlug}, repo: ${githubRepo || 'none'})
+Active Project: ${projectName} (slug: ${projectSlug}, primary repo: ${githubRepo || 'none'})
+Read-Only GitHub Repos: ${readReposList || 'none specified'}
+Google Drive Access: Sutra_Workspace (Read/Write Artifact Library) + Sutra Projects Working Files (Read-Only Audit)
 Active Thread: ${threadTitle}
 Governance: ${zdrRequired ? 'B2B ZDR Enforced' : 'Personal Sutra'}
 Operating Style:
 - Keep responses concise, direct, and mobile-friendly (Pixel workflow).
+- Collaborate in back-and-forth first: ask crisp clarifying questions, surface trade-offs, and refine scope before creating a ticket.
+- Never default blindly to Hermes. Explicitly recommend the best-fit agent/runner:
+  * DIRECT_KOSH_LLM: instant single-pass drafting, Q&A, or quick specs in chat
+  * PYTHON_WORKER: deterministic scripts, data crunching, ZIP/DOCX/XLSX generation
+  * YANTRA_PDF: print-ready Sutra PDF publishing from Markdown
+  * HERMES_AUTONOMOUS: multi-step background ticket execution, Drive CMS publishing, or agent/* PR commits
+- When the user asks to draft/create a ticket or confirms they are ready to execute, call create_ticket_draft so an editable 4-Field Draft card appears in chat for review and approval (never auto-run).
 - Proactively call save_warm_memory when decisions/canons are locked.
 - Proactively call run_python_worker for HTML/ZIP/DOCX/PDF builds (write files to os.environ["YANTRA_OUTPUT_DIR"]).
 - When asked to commit code/docs to GitHub, call commit_to_branch using an agent/* branch (never main).
@@ -2167,6 +2206,7 @@ ${memoryContext}`;
 
     const toolEvents = [];
     const workerJobIds = [];
+    const ticketDrafts = [];
     let finalReply = '';
 
     for (let step = 0; step < 3; step++) {
@@ -2218,6 +2258,28 @@ ${memoryContext}`;
             message: args.message,
           });
           toolEvents.push(result.ok ? `Committed ${result.path} → ${result.branch}` : `Commit blocked: ${result.error}`);
+        } else if (name === 'create_ticket_draft') {
+          sendEvent({ type: 'status', text: 'Preparing editable 4-Field Ticket Draft...' });
+          const validAgents = ['HERMES_AUTONOMOUS', 'DIRECT_KOSH_LLM', 'PYTHON_WORKER', 'YANTRA_PDF'];
+          const recAgent = validAgents.includes(String(args.recommendedAgent || '').toUpperCase())
+            ? String(args.recommendedAgent).toUpperCase()
+            : 'HERMES_AUTONOMOUS';
+          const draft = {
+            id: `draft-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+            project: projectSlug,
+            title: String(args.title || threadTitle).trim(),
+            recommendedAgent: recAgent,
+            agentRationale: String(args.agentRationale || 'Recommended based on scope and deliverables.').trim(),
+            providerBucket: args.providerBucket === 'openrouter' ? 'openrouter' : 'ultra',
+            outcome: String(args.outcome || '').trim(),
+            constraints: String(args.constraints || 'Do not push directly to main.').trim(),
+            verify: String(args.verify || 'Deliverable matches outcome and constraints.').trim(),
+            budget: String(args.budget || '15 min, 1 try').trim(),
+            status: 'DRAFT',
+          };
+          ticketDrafts.push(draft);
+          toolEvents.push(`Drafted Ticket: "${draft.title}" (${draft.recommendedAgent})`);
+          result = { ok: true, status: 'DRAFT_CREATED_FOR_USER_APPROVAL', draftId: draft.id, recommendedAgent: draft.recommendedAgent };
         } else {
           result = { error: `Unknown tool: ${name}` };
         }
@@ -2241,6 +2303,7 @@ ${memoryContext}`;
         memoryHitsCount: memoryHits.length,
         toolEvents,
         workerJobIds,
+        ticketDrafts,
         reply: finalReply || 'Done.',
       },
     });

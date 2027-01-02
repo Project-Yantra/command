@@ -3,7 +3,7 @@
  * Multi-Provider Models (Google + OpenRouter + B2B ZDR), Attachments,
  * Inline Worker Job IDs, and Live SSE Streaming.
  */
-import { ChatAttachment, ChatModelOption } from '../types/command';
+import { ChatAttachment, ChatModelOption, TicketDraft } from '../types/command';
 
 export interface ChatHistoryTurn {
   sender: 'USER' | 'COMMAND';
@@ -18,6 +18,7 @@ export interface ChatOrchestratorResponse {
   memoryHitsCount: number;
   toolEvents: string[];
   workerJobIds?: string[];
+  ticketDrafts?: TicketDraft[];
   reply: string;
 }
 
@@ -31,6 +32,7 @@ export interface ChatSendParams {
   provider?: 'google' | 'openrouter';
   zdrRequired?: boolean;
   githubRepo?: string;
+  readRepos?: string[];
   attachments?: ChatAttachment[];
 }
 
@@ -156,4 +158,37 @@ export async function streamOrchestratedChat(
     workerJobIds: [],
     reply: accumulated || 'Done.',
   };
+}
+
+export async function approveTicketDraft(draft: {
+  project: string;
+  title: string;
+  outcome: string;
+  constraints: string;
+  verify: string;
+  budget: string;
+  providerBucket: 'ultra' | 'openrouter';
+}): Promise<{ ok: boolean; ticket: { ticketId: string; status: string; title: string } }> {
+  const res = await fetch('/api/factory/tickets', {
+    method: 'POST',
+    credentials: 'include',
+    redirect: 'manual',
+    headers: {
+      'Content-Type': 'application/json',
+      Accept: 'application/json',
+      'X-Requested-With': 'XMLHttpRequest',
+    },
+    body: JSON.stringify(draft),
+  });
+  if (!res.ok) {
+    let detail = `HTTP ${res.status}`;
+    try {
+      const errBody = await res.json();
+      detail = errBody?.detail || errBody?.error || detail;
+    } catch {
+      // ignore
+    }
+    throw new Error(`Ticket approval failed: ${detail}`);
+  }
+  return res.json();
 }

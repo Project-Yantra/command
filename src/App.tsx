@@ -674,6 +674,7 @@ export default function App() {
           provider: chosenModel?.provider || 'google',
           zdrRequired: activeProject?.zdrRequired || false,
           githubRepo: activeProject?.githubRepo || '',
+          readRepos: activeProject?.readRepos || [],
           attachments,
         },
         (partialText) => {
@@ -710,6 +711,7 @@ export default function App() {
                         ...m,
                         text: `${res.reply}${footer}`,
                         workerJobIds: res.workerJobIds || [],
+                        ticketDrafts: res.ticketDrafts || [],
                         modelUsed: res.model || selectedModelId,
                       }
                     : m

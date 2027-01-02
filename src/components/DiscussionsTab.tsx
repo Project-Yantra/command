@@ -5,7 +5,9 @@ import {
   ChatModelOption,
   DiscussionThread,
   Project,
+  RecommendedRunner,
   ThreadLane,
+  TicketDraft,
 } from '../types/command';
 import { RamblerBar } from './RamblerBar';
 import { getPythonWorkerJob, WorkerJobDetail } from '../lib/workerBridge';
@@ -19,6 +21,7 @@ import {
   Cpu,
   Loader2,
   CheckCircle2,
+  ClipboardCheck,
   AlertTriangle,
 } from 'lucide-react';
 
@@ -131,6 +134,200 @@ const LANES: Array<{ id: ThreadLane; label: string; hint: string }> = [
   { id: 'FEAT', label: 'Features (FEAT)', hint: 'New capabilities & workflows' },
   { id: 'BUG', label: 'Bugs (BUG)', hint: 'Defects linked to REQ / FEAT' },
 ];
+
+const RUNNER_BADGES: Record<RecommendedRunner, { label: string; style: string }> = {
+  HERMES_AUTONOMOUS: {
+    label: 'Hermes Autonomous Runner',
+    style: 'border-terracotta/40 bg-terracotta/10 text-terracotta',
+  },
+  DIRECT_KOSH_LLM: {
+    label: 'Direct Kosh LLM (Instant)',
+    style: 'border-sage/40 bg-sage/10 text-sage',
+  },
+  PYTHON_WORKER: {
+    label: 'Python Worker (Cloud Run)',
+    style: 'border-masi/30 bg-masi/10 text-masi',
+  },
+  YANTRA_PDF: {
+    label: 'Yantra PDF Publisher',
+    style: 'border-rudraksha/40 bg-vibhuti text-rudraksha',
+  },
+};
+
+const InlineTicketDraftCard: React.FC<{ initialDraft: TicketDraft }> = ({ initialDraft }) => {
+  const [title, setTitle] = useState(initialDraft.title);
+  const [outcome, setOutcome] = useState(initialDraft.outcome);
+  const [constraints, setConstraints] = useState(initialDraft.constraints);
+  const [verify, setVerify] = useState(initialDraft.verify);
+  const [budget, setBudget] = useState(initialDraft.budget);
+  const [providerBucket, setProviderBucket] = useState<'ultra' | 'openrouter'>(
+    initialDraft.providerBucket || 'ultra'
+  );
+  const [status, setStatus] = useState<'DRAFT' | 'QUEUED' | 'DISMISSED'>(
+    initialDraft.status || 'DRAFT'
+  );
+  const [queuedTicketId, setQueuedTicketId] = useState<string>(initialDraft.queuedTicketId || '');
+  const [submitting, setSubmitting] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const badge = RUNNER_BADGES[initialDraft.recommendedAgent] || RUNNER_BADGES.HERMES_AUTONOMOUS;
+
+  const handleApprove = async () => {
+    setSubmitting(true);
+    setError(null);
+    try {
+      const res = await approveTicketDraft({
+        project: initialDraft.project || 'general',
+        title,
+        outcome,
+        constraints,
+        verify,
+        budget,
+        providerBucket,
+      });
+      setQueuedTicketId(res.ticket.ticketId);
+      setStatus('QUEUED');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to queue ticket');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  if (status === 'DISMISSED') {
+    return (
+      <div className="mt-2 rounded border border-dashed border-rudraksha/25 bg-vibhuti/40 px-3 py-1.5 font-telemetry text-[10px] text-rudraksha">
+        Draft dismissed: <span className="line-through">{title}</span>
+      </div>
+    );
+  }
+
+  return (
+    <div className="mt-2.5 space-y-2.5 rounded-lg border border-terracotta/35 bg-shweta p-3 shadow-sm">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-rudraksha/15 pb-2">
+        <div className="flex items-center gap-1.5">
+          <ClipboardCheck className="h-4 w-4 text-terracotta" />
+          <span className="font-telemetry text-[10px] font-bold uppercase tracking-wider text-masi">
+            4-Field Ticket Draft (Inspect &amp; Edit)
+          </span>
+        </div>
+        <span className={`rounded border px-2 py-0.5 font-telemetry text-[10px] font-bold ${badge.style}`}>
+          Recommended: {badge.label}
+        </span>
+      </div>
+
+      <p className="rounded bg-vibhuti/55 px-2.5 py-1.5 font-telemetry text-[11px] text-masi">
+        <strong className="text-rudraksha">Why this agent:</strong> {initialDraft.agentRationale}
+      </p>
+
+      {error && (
+        <div className="rounded border border-terracotta/40 bg-terracotta/10 px-2.5 py-1.5 font-telemetry text-[11px] text-terracotta">
+          {error}
+        </div>
+      )}
+
+      {status === 'QUEUED' ? (
+        <div className="flex items-center justify-between gap-2 rounded border border-sage/40 bg-sage/10 px-3 py-2 font-telemetry text-xs text-sage">
+          <span className="flex items-center gap-1.5 font-bold">
+            <CheckCircle2 className="h-4 w-4" />
+            Approved &amp; Queued as {queuedTicketId}
+          </span>
+          <span className="text-[10px] text-masi">Open Agents to run or monitor</span>
+        </div>
+      ) : (
+        <div className="space-y-2">
+          <div>
+            <label className="mb-0.5 block font-telemetry text-[10px] font-bold uppercase text-rudraksha">
+              Title
+            </label>
+            <input
+              value={title}
+              onChange={(e) => setTitle(e.target.value)}
+              className="w-full rounded border border-rudraksha/25 bg-shweta px-2.5 py-1.5 font-telemetry text-xs text-masi focus:border-sage focus:outline-none"
+            />
+          </div>
+          <div>
+            <label className="mb-0.5 block font-telemetry text-[10px] font-bold uppercase text-rudraksha">
+              1. Outcome
+            </label>
+            <textarea
+              rows={2}
+              value={outcome}
+              onChange={(e) => setOutcome(e.target.value)}
+              className="w-full rounded border border-rudraksha/25 bg-shweta px-2.5 py-1.5 font-telemetry text-xs text-masi focus:border-sage focus:outline-none"
+            />
+          </div>
+          <div>
+            <label className="mb-0.5 block font-telemetry text-[10px] font-bold uppercase text-rudraksha">
+              2. Constraints
+            </label>
+            <textarea
+              rows={2}
+              value={constraints}
+              onChange={(e) => setConstraints(e.target.value)}
+              className="w-full rounded border border-rudraksha/25 bg-shweta px-2.5 py-1.5 font-telemetry text-xs text-masi focus:border-sage focus:outline-none"
+            />
+          </div>
+          <div>
+            <label className="mb-0.5 block font-telemetry text-[10px] font-bold uppercase text-rudraksha">
+              3. Verify
+            </label>
+            <textarea
+              rows={2}
+              value={verify}
+              onChange={(e) => setVerify(e.target.value)}
+              className="w-full rounded border border-rudraksha/25 bg-shweta px-2.5 py-1.5 font-telemetry text-xs text-masi focus:border-sage focus:outline-none"
+            />
+          </div>
+          <div className="grid grid-cols-2 gap-2">
+            <div>
+              <label className="mb-0.5 block font-telemetry text-[10px] font-bold uppercase text-rudraksha">
+                4. Budget
+              </label>
+              <input
+                value={budget}
+                onChange={(e) => setBudget(e.target.value)}
+                className="w-full rounded border border-rudraksha/25 bg-shweta px-2.5 py-1.5 font-telemetry text-xs text-masi focus:border-sage focus:outline-none"
+              />
+            </div>
+            <div>
+              <label className="mb-0.5 block font-telemetry text-[10px] font-bold uppercase text-rudraksha">
+                Provider Bucket
+              </label>
+              <select
+                value={providerBucket}
+                onChange={(e) => setProviderBucket(e.target.value === 'openrouter' ? 'openrouter' : 'ultra')}
+                className="w-full rounded border border-rudraksha/25 bg-shweta px-2.5 py-1.5 font-telemetry text-xs text-masi focus:border-sage focus:outline-none"
+              >
+                <option value="ultra">Ultra Bucket (Gemini)</option>
+                <option value="openrouter">OpenRouter</option>
+              </select>
+            </div>
+          </div>
+
+          <div className="flex items-center justify-end gap-2 pt-1">
+            <button
+              type="button"
+              onClick={() => setStatus('DISMISSED')}
+              className="rounded border border-rudraksha/25 px-2.5 py-1 font-telemetry text-[11px] text-rudraksha hover:text-masi"
+            >
+              Dismiss
+            </button>
+            <button
+              type="button"
+              onClick={handleApprove}
+              disabled={submitting || !title.trim() || !outcome.trim()}
+              className="inline-flex items-center gap-1.5 rounded bg-masi px-3 py-1 font-telemetry text-[11px] font-bold uppercase text-shweta hover:bg-terracotta disabled:opacity-50"
+            >
+              {submitting ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <CheckCircle2 className="h-3.5 w-3.5" />}
+              {submitting ? 'Queuing...' : 'Approve & Queue Ticket'}
+            </button>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};
 
 export const DiscussionsTab: React.FC<DiscussionsTabProps> = ({
   project,
@@ -311,6 +508,13 @@ export const DiscussionsTab: React.FC<DiscussionsTabProps> = ({
                     <div className="space-y-1.5">
                       {m.workerJobIds.map((jid) => (
                         <InlineWorkerJobCard key={jid} jobId={jid} />
+                      ))}
+                    </div>
+                  )}
+                  {m.ticketDrafts && m.ticketDrafts.length > 0 && (
+                    <div className="space-y-2">
+                      {m.ticketDrafts.map((draft) => (
+                        <InlineTicketDraftCard key={draft.id} initialDraft={draft} />
                       ))}
                     </div>
                   )}

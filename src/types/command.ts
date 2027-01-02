@@ -70,12 +70,34 @@ export interface ChatModelOption {
   zdrSupported: boolean;
 }
 
+export type RecommendedRunner =
+  | 'HERMES_AUTONOMOUS'
+  | 'DIRECT_KOSH_LLM'
+  | 'PYTHON_WORKER'
+  | 'YANTRA_PDF';
+
+export interface TicketDraft {
+  id: string;
+  project: string;
+  title: string;
+  recommendedAgent: RecommendedRunner;
+  agentRationale: string;
+  providerBucket: 'ultra' | 'openrouter';
+  outcome: string;
+  constraints: string;
+  verify: string;
+  budget: string;
+  status?: 'DRAFT' | 'QUEUED' | 'DISMISSED';
+  queuedTicketId?: string;
+}
+
 export interface ThreadMessage {
   id: string;
   sender: 'USER' | 'COMMAND';
   text: string;
   attachments?: ChatAttachment[];
   workerJobIds?: string[];
+  ticketDrafts?: TicketDraft[];
   modelUsed?: string;
   createdAt: string;
 }
@@ -157,6 +179,7 @@ export interface Project {
   name: string;
   tagline: string;
   githubRepo: string;
+  readRepos?: string[];
   driveFolder: string;
   retrofitStatus: RetrofitStatus;
   repoLockMode: RepoLockMode;
