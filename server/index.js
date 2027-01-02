@@ -12,7 +12,7 @@ const DIST_DIR = path.resolve(__dirname, '..', 'dist');
 
 const app = express();
 const PORT = parseInt(process.env.PORT || '8080', 10);
-const APP_VERSION = '3.3.1';
+const APP_VERSION = '3.3.2';
 const DEFAULT_HARNESS = 'antigravity';
 const ALLOWED_STATUSES = new Set(['queued', 'running', 'completed', 'failed']);
 
@@ -3027,7 +3027,7 @@ app.post('/api/deploy/trigger', async (req, res) => {
             [
               `COMMAND_URL=$$(gcloud run services describe yantra-command --region ${CLOUD_RUN_REGION} --format='value(status.url)')`,
               `PROJECT_NUM=$$(gcloud projects describe ${projectId} --format='value(projectNumber)')`,
-              `COMPUTE_SA="$${PROJECT_NUM}-compute@developer.gserviceaccount.com"`,
+              `COMPUTE_SA="$$PROJECT_NUM-compute@developer.gserviceaccount.com"`,
               `gcloud run services add-iam-policy-binding yantra-command --region ${CLOUD_RUN_REGION} --member="serviceAccount:$$COMPUTE_SA" --role="roles/run.invoker" --quiet || true`,
               `gcloud beta iap web add-iam-policy-binding --resource-type=cloud-run --service=yantra-command --region=${CLOUD_RUN_REGION} --member="serviceAccount:$$COMPUTE_SA" --role="roles/iap.httpsResourceAccessor" --condition=None --quiet || true`,
               `gcloud run services update yantra-command --region ${CLOUD_RUN_REGION} --update-env-vars YANTRA_MCP_TOKEN="${mcpToken}" --quiet`,
