@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import {
   applyDeployFixAndRerun,
+  cancelCloudDeploy,
   CloudDeployRecord,
   createFactoryTicket,
   DeployDiagnosisResult,
@@ -79,7 +80,8 @@ export const AgentsModal: React.FC<AgentsModalProps> = ({
   const [tVerify, setTVerify] = useState('npm run build');
   const [tBudget, setTBudget] = useState('30 min, 3 tries, max 500 lines');
   const [tBucket, setTBucket] = useState<'ultra' | 'openrouter'>('ultra');
-  const [pruneOldImages, setPruneOldImages] = useState(true);
+  const [pruneOldImages, setPruneOldImages] = useState(false);
+  const [cancellingBuildId, setCancellingBuildId] = useState<string | null>(null);
   const [showAllDeploys, setShowAllDeploys] = useState(false);
   const [showAllRuns, setShowAllRuns] = useState(false);
   const [pruningDeploys, setPruningDeploys] = useState(false);
@@ -258,6 +260,22 @@ export const AgentsModal: React.FC<AgentsModalProps> = ({
       setError(e instanceof Error ? e.message : 'Failed to fetch build logs');
     } finally {
       setLoadingLogs(false);
+    }
+  };
+
+  const handleCancelBuild = async (buildId: string) => {
+    setCancellingBuildId(buildId);
+    setError(null);
+    try {
+      const res = await cancelCloudDeploy(buildId);
+      setDeploys((prev) =>
+        prev.map((d) => (d.buildId === buildId ? { ...d, status: res.status || 'CANCELLED' } : d))
+      );
+      setNotice(`Build ${buildId.slice(0, 8)} cancelled.`);
+    } catch (e: unknown) {
+      setError(e instanceof Error ? e.message : 'Failed to cancel build');
+    } finally {
+      setCancellingBuildId(null);
     }
   };
 
@@ -1167,7 +1185,17 @@ export const AgentsModal: React.FC<AgentsModalProps> = ({
                               GCP <ExternalLink className="h-3 w-3" />
                             </a>
                           )}
-                          {!isActive && (
+                          {isActive ? (
+                            <button
+                              type="button"
+                              disabled={cancellingBuildId === d.buildId}
+                              onClick={() => handleCancelBuild(d.buildId)}
+                              className="inline-flex items-center gap-1 rounded border border-terracotta/50 bg-terracotta/10 px-2 py-0.5 text-[10px] font-bold text-terracotta hover:bg-terracotta hover:text-shweta disabled:opacity-50"
+                            >
+                              {cancellingBuildId === d.buildId ? <Loader2 className="h-3 w-3 animate-spin" /> : <X className="h-3 w-3" />}
+                              Cancel
+                            </button>
+                          ) : (
                             <button
                               type="button"
                               onClick={() => handlePruneDeploys('single', d.buildId)}

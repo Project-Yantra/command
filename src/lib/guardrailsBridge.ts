@@ -366,3 +366,7 @@ export function pruneHermesRuns(params: {
     body: JSON.stringify(params),
   });
 }
+
+export function cancelCloudDeploy(buildId: string): Promise<{ ok: boolean; buildId: string; status: string }> {
+  return controlFetch(`/api/deploy/cancel/${encodeURIComponent(buildId)}`, { method: 'POST' });
+}

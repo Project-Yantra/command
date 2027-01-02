@@ -19,7 +19,7 @@ import {
   Bot,
 } from 'lucide-react';
 
-const PLATFORM_BADGE = 'v3.3.2';
+const PLATFORM_BADGE = 'v3.3.3';
 
 interface HeaderCreditPulseProps {
   mudra: MudraState;

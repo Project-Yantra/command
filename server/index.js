@@ -12,7 +12,7 @@ const DIST_DIR = path.resolve(__dirname, '..', 'dist');
 
 const app = express();
 const PORT = parseInt(process.env.PORT || '8080', 10);
-const APP_VERSION = '3.3.2';
+const APP_VERSION = '3.3.3';
 const DEFAULT_HARNESS = 'antigravity';
 const ALLOWED_STATUSES = new Set(['queued', 'running', 'completed', 'failed']);
 
@@ -2866,9 +2866,77 @@ app.get('/api/deploy/list', async (req, res) => {
       .map((d) => d.data())
       .filter((d) => !d.archived)
       .sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)));
+
+    // Auto-sync live Cloud Build status for any QUEUED/WORKING rows (up to 6) so stale locks clear automatically
+    const activeRows = deploys
+      .filter((d) => ['QUEUED', 'WORKING'].includes(String(d.status || '').toUpperCase()))
+      .slice(0, 6);
+    if (activeRows.length > 0) {
+      try {
+        const projectId = await resolveGcpProjectId();
+        if (projectId) {
+          const token = await getGcpAccessToken();
+          await Promise.all(
+            activeRows.map(async (row) => {
+              try {
+                const url = `https://cloudbuild.googleapis.com/v1/projects/${encodeURIComponent(projectId)}/builds/${encodeURIComponent(row.buildId)}`;
+                const cbRes = await fetch(url, { headers: { Authorization: `Bearer ${token}` } });
+                if (cbRes.ok) {
+                  const data = await cbRes.json();
+                  const liveStatus = data.status || row.status;
+                  const liveLogUrl = data.logUrl || row.logUrl || '';
+                  if (liveStatus !== row.status || liveLogUrl !== row.logUrl) {
+                    row.status = liveStatus;
+                    row.logUrl = liveLogUrl;
+                    await db.collection(DEPLOYS_COL).doc(row.buildId).set(
+                      { status: liveStatus, logUrl: liveLogUrl, updatedAt: new Date().toISOString() },
+                      { merge: true }
+                    );
+                  }
+                }
+              } catch {
+                // ignore individual row sync error
+              }
+            })
+          );
+        }
+      } catch {
+        // non-fatal auto-sync error
+      }
+    }
+
     res.json({ ok: true, deploys });
   } catch (err) {
     res.status(500).json({ error: 'Failed to list deploys', detail: err.message });
+  }
+});
+
+app.post('/api/deploy/cancel/:buildId', async (req, res) => {
+  try {
+    const user = getIapUser(req);
+    const projectId = await resolveGcpProjectId();
+    if (!projectId) return res.status(503).json({ error: 'GCP_PROJECT_ID not resolved' });
+    const token = await getGcpAccessToken();
+    const { buildId } = req.params;
+    const url = `https://cloudbuild.googleapis.com/v1/projects/${encodeURIComponent(projectId)}/builds/${encodeURIComponent(buildId)}:cancel`;
+    const cbRes = await fetch(url, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+    });
+    if (!cbRes.ok) {
+      const errTxt = await cbRes.text();
+      return res.status(cbRes.status).json({ error: 'Cloud Build cancel failed', detail: errTxt.slice(0, 200) });
+    }
+    const data = await cbRes.json();
+    const status = data.status || 'CANCELLED';
+    await db.collection(DEPLOYS_COL).doc(buildId).set(
+      { status, updatedAt: new Date().toISOString() },
+      { merge: true }
+    );
+    await logAuditEvent(user.email, 'CLOUD_DEPLOY_CANCEL', 'ALLOWED', `Cancelled build ${buildId}`);
+    res.json({ ok: true, buildId, status });
+  } catch (err) {
+    res.status(500).json({ error: 'Failed to cancel build', detail: err.message });
   }
 });
 
@@ -3012,7 +3080,19 @@ app.post('/api/deploy/trigger', async (req, res) => {
       ];
       notice = 'Triggered Cloud Build: git clone → npm run build gate → Cloud Run deploy (yantra-command).';
     } else if (target === 'hermes') {
+      const tokenAlreadyArmed = Boolean(YANTRA_MCP_TOKEN);
       const mcpToken = YANTRA_MCP_TOKEN || crypto.randomBytes(24).toString('hex');
+      const hermesCmds = [
+        `COMMAND_URL=$$(gcloud run services describe yantra-command --region ${CLOUD_RUN_REGION} --format='value(status.url)')`,
+      ];
+      if (!tokenAlreadyArmed) {
+        hermesCmds.push(
+          `gcloud run services update yantra-command --region ${CLOUD_RUN_REGION} --update-env-vars YANTRA_MCP_TOKEN="${mcpToken}" --quiet`
+        );
+      }
+      hermesCmds.push(
+        `gcloud run jobs deploy ${HERMES_JOB_NAME} --source /workspace/repo/hermes --region ${CLOUD_RUN_REGION} --memory 2Gi --task-timeout 3600 --set-env-vars YANTRA_COMMAND_URL="$$COMMAND_URL",YANTRA_MCP_TOKEN="${mcpToken}" --quiet`
+      );
       steps = [
         {
           name: 'gcr.io/cloud-builders/git',
@@ -3022,18 +3102,7 @@ app.post('/api/deploy/trigger', async (req, res) => {
         {
           name: 'gcr.io/google.com/cloudsdktool/cloud-sdk:slim',
           entrypoint: 'bash',
-          args: [
-            '-c',
-            [
-              `COMMAND_URL=$$(gcloud run services describe yantra-command --region ${CLOUD_RUN_REGION} --format='value(status.url)')`,
-              `PROJECT_NUM=$$(gcloud projects describe ${projectId} --format='value(projectNumber)')`,
-              `COMPUTE_SA="$$PROJECT_NUM-compute@developer.gserviceaccount.com"`,
-              `gcloud run services add-iam-policy-binding yantra-command --region ${CLOUD_RUN_REGION} --member="serviceAccount:$$COMPUTE_SA" --role="roles/run.invoker" --quiet || true`,
-              `gcloud beta iap web add-iam-policy-binding --resource-type=cloud-run --service=yantra-command --region=${CLOUD_RUN_REGION} --member="serviceAccount:$$COMPUTE_SA" --role="roles/iap.httpsResourceAccessor" --condition=None --quiet || true`,
-              `gcloud run services update yantra-command --region ${CLOUD_RUN_REGION} --update-env-vars YANTRA_MCP_TOKEN="${mcpToken}" --quiet`,
-              `gcloud run jobs deploy ${HERMES_JOB_NAME} --source /workspace/repo/hermes --region ${CLOUD_RUN_REGION} --memory 2Gi --task-timeout 3600 --set-env-vars YANTRA_COMMAND_URL="$$COMMAND_URL",YANTRA_MCP_TOKEN="${mcpToken}" --quiet`,
-            ].join(' && '),
-          ],
+          args: ['-c', hermesCmds.join(' && ')],
         },
       ];
       notice = 'Triggered Cloud Build: auto-arming YANTRA_MCP_TOKEN + deploying yantra-hermes-runner Cloud Run Job.';
@@ -3066,7 +3135,7 @@ app.post('/api/deploy/trigger', async (req, res) => {
           '-c',
           `echo "Checking Artifact Registry (${imagePkg}) for old images to keep under 0.5 GB free tier..." && ` +
           `OLD_DIGESTS=$$(gcloud artifacts docker images list "${imagePath}" --include-tags --sort-by=~UPDATE_TIME --format="value(version)" 2>/dev/null | tail -n +3) && ` +
-          `for d in $$OLD_DIGESTS; do gcloud artifacts docker images delete "${imagePath}@$$d" --delete-tags --quiet || true; done; true`,
+          `for d in $$OLD_DIGESTS; do gcloud artifacts docker images delete "${imagePath}@$$d" --delete-tags --async --quiet || true; done; true`,
         ],
       });
       notice += ' (Auto-pruning old Artifact Registry images, keeping last 2.)';
