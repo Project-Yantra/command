@@ -1,12 +1,18 @@
 import React, { useEffect, useState } from 'react';
 import {
+  applyDeployFixAndRerun,
   CloudDeployRecord,
   createFactoryTicket,
+  DeployDiagnosisResult,
+  DeployLogsResponse,
   DeployTarget,
+  diagnoseDeployFailure,
   dispatchHermesRun,
   FactoryTicket,
+  fetchCloudDeployLogs,
   generateMorningReport,
   getCloudDeployStatus,
+  getGuardrailsStatus,
   HermesRunSummary,
   listCloudDeploys,
   listFactoryTickets,
@@ -27,6 +33,10 @@ import {
   RefreshCw,
   Rocket,
   Sunrise,
+  Terminal,
+  Copy,
+  Check,
+  Wrench,
   X,
 } from 'lucide-react';
 
@@ -75,19 +85,28 @@ export const AgentsModal: React.FC<AgentsModalProps> = ({
   const [morningReport, setMorningReport] = useState<MorningReportResponse | null>(null);
   const [loadingReport, setLoadingReport] = useState(false);
 
-  // 1-Tap Deploy
+  // 1-Tap Deploy + In-App Log Viewer & Self-Heal (v3.2.1)
   const [deploys, setDeploys] = useState<CloudDeployRecord[]>([]);
   const [deployingTarget, setDeployingTarget] = useState<DeployTarget | null>(null);
+  const [autoHealEnabled, setAutoHealEnabled] = useState(false);
+  const [activeLogBuild, setActiveLogBuild] = useState<CloudDeployRecord | null>(null);
+  const [logData, setLogData] = useState<DeployLogsResponse | null>(null);
+  const [loadingLogs, setLoadingLogs] = useState(false);
+  const [copiedLog, setCopiedLog] = useState(false);
+  const [diagnosing, setDiagnosing] = useState(false);
+  const [diagnosis, setDiagnosis] = useState<DeployDiagnosisResult | null>(null);
+  const [applyingFix, setApplyingFix] = useState(false);
 
   const loadAll = async () => {
     setLoading(true);
     setError(null);
     try {
-      const [aRes, tRes, hRes, dRes] = await Promise.all([
+      const [aRes, tRes, hRes, dRes, gRes] = await Promise.all([
         listRegisteredAgents(),
         listFactoryTickets(),
         listHermesRuns(),
         listCloudDeploys(),
+        getGuardrailsStatus().catch(() => null),
       ]);
       setAgents(aRes.agents || []);
       setTickets(tRes.tickets || []);
@@ -95,6 +114,7 @@ export const AgentsModal: React.FC<AgentsModalProps> = ({
       setHermesJobName(hRes.hermesJobName || 'yantra-hermes-runner');
       setMcpConfigured(Boolean(hRes.mcpConfigured));
       setDeploys(dRes.deploys || []);
+      if (gRes) setAutoHealEnabled(Boolean(gRes.autoHealOnFailure));
     } catch (e: unknown) {
       setError(e instanceof Error ? e.message : 'Failed to load agents');
     } finally {
@@ -195,7 +215,11 @@ export const AgentsModal: React.FC<AgentsModalProps> = ({
     setError(null);
     setNotice(null);
     try {
-      const res = await triggerCloudDeploy({ target, branch: 'main' });
+      const res = await triggerCloudDeploy({
+        target,
+        branch: 'main',
+        autoHeal: autoHealEnabled,
+      });
       setNotice(res.notice || `Cloud Build started (${res.deploy.buildId}) for ${target}.`);
       const dRes = await listCloudDeploys();
       setDeploys(dRes.deploys || []);
@@ -203,6 +227,89 @@ export const AgentsModal: React.FC<AgentsModalProps> = ({
       setError(e instanceof Error ? e.message : 'Cloud Build trigger failed');
     } finally {
       setDeployingTarget(null);
+    }
+  };
+
+  const handleViewBuildLogs = async (deploy: CloudDeployRecord) => {
+    setActiveLogBuild(deploy);
+    setLogData(null);
+    setDiagnosis(null);
+    setCopiedLog(false);
+    setLoadingLogs(true);
+    setError(null);
+    try {
+      const res = await fetchCloudDeployLogs(deploy.buildId);
+      setLogData(res);
+      setDeploys((prev) =>
+        prev.map((d) => (d.buildId === deploy.buildId ? { ...d, status: res.status } : d))
+      );
+    } catch (e: unknown) {
+      setError(e instanceof Error ? e.message : 'Failed to fetch build logs');
+    } finally {
+      setLoadingLogs(false);
+    }
+  };
+
+  const handleCopyLogs = async () => {
+    if (!logData?.logs) return;
+    try {
+      await navigator.clipboard.writeText(logData.logs);
+      setCopiedLog(true);
+      setTimeout(() => setCopiedLog(false), 2000);
+    } catch {
+      setError('Clipboard copy blocked by browser; select and copy from the log box.');
+    }
+  };
+
+  const handleDiagnoseLog = async () => {
+    if (!activeLogBuild || !logData?.logs) return;
+    setDiagnosing(true);
+    setError(null);
+    setDiagnosis(null);
+    try {
+      const diag = await diagnoseDeployFailure({
+        buildId: activeLogBuild.buildId,
+        target: activeLogBuild.target,
+        branch: activeLogBuild.branch,
+        logs: logData.logs,
+      });
+      setDiagnosis(diag);
+      // If Autonomous Self-Heal is opted ON and a safe agent/* patch was proposed, auto-apply (max 3 tries)
+      const attempts = activeLogBuild.retryAttempt || 0;
+      if (autoHealEnabled && diag.suggestedFix && attempts < 3 && !killSwitchActive) {
+        await handleApplyFix(diag, true);
+      }
+    } catch (e: unknown) {
+      setError(e instanceof Error ? e.message : 'Diagnosis failed');
+    } finally {
+      setDiagnosing(false);
+    }
+  };
+
+  const handleApplyFix = async (diagObj: DeployDiagnosisResult, rerun: boolean) => {
+    if (!activeLogBuild || !diagObj.suggestedFix) return;
+    setApplyingFix(true);
+    setError(null);
+    try {
+      const fix = diagObj.suggestedFix;
+      const res = await applyDeployFixAndRerun({
+        buildId: activeLogBuild.buildId,
+        target: activeLogBuild.target,
+        repo: fix.repo,
+        branch: fix.branch,
+        path: fix.path,
+        content: fix.content,
+        message: fix.message,
+        rerun,
+        retryAttempt: (activeLogBuild.retryAttempt || 0) + 1,
+      });
+      setNotice(res.notice || `Committed fix to ${fix.branch} (${fix.path}).`);
+      const dRes = await listCloudDeploys();
+      setDeploys(dRes.deploys || []);
+    } catch (e: unknown) {
+      setError(e instanceof Error ? e.message : 'Failed to apply fix');
+    } finally {
+      setApplyingFix(false);
     }
   };
 
@@ -490,6 +597,111 @@ export const AgentsModal: React.FC<AgentsModalProps> = ({
                   ))
                 )}
               </div>
+
+              {/* In-App Build Log Viewer, Copy & Diagnose/Fix Panel */}
+              {activeLogBuild && (
+                <div className="rounded-lg border border-rudraksha/30 bg-vibhuti/60 p-3 space-y-2.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-1.5 font-telemetry text-xs font-bold text-masi">
+                      <Terminal className="h-4 w-4 text-terracotta" />
+                      Build Log: {activeLogBuild.target} ({activeLogBuild.buildId.slice(0, 8)})
+                      {logData && (
+                        <span className="rounded bg-shweta px-1.5 py-0.5 text-[10px] text-rudraksha">
+                          {logData.status} • {logData.lineCount} lines
+                        </span>
+                      )}
+                    </div>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <button
+                        type="button"
+                        disabled={!logData?.logs}
+                        onClick={handleCopyLogs}
+                        className="inline-flex items-center gap-1 rounded border border-rudraksha/25 bg-shweta px-2.5 py-1 font-telemetry text-[10px] font-bold text-masi hover:border-sage disabled:opacity-50"
+                      >
+                        {copiedLog ? <Check className="h-3 w-3 text-sage" /> : <Copy className="h-3 w-3" />}
+                        {copiedLog ? 'Copied!' : 'Copy Log'}
+                      </button>
+                      <button
+                        type="button"
+                        disabled={!logData?.logs || diagnosing || killSwitchActive}
+                        onClick={handleDiagnoseLog}
+                        className="inline-flex items-center gap-1 rounded bg-terracotta px-2.5 py-1 font-telemetry text-[10px] font-bold uppercase text-shweta hover:opacity-90 disabled:opacity-50"
+                      >
+                        {diagnosing ? <Loader2 className="h-3 w-3 animate-spin" /> : <Wrench className="h-3 w-3" />}
+                        {diagnosing ? 'Diagnosing...' : 'Diagnose & Propose Fix'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setActiveLogBuild(null);
+                          setLogData(null);
+                          setDiagnosis(null);
+                        }}
+                        className="rounded border border-rudraksha/25 bg-shweta p-1 text-masi hover:border-terracotta"
+                      >
+                        <X className="h-3 w-3" />
+                      </button>
+                    </div>
+                  </div>
+
+                  {loadingLogs ? (
+                    <div className="flex items-center gap-2 py-4 font-telemetry text-xs text-rudraksha">
+                      <Loader2 className="h-4 w-4 animate-spin" />
+                      Fetching logs from Google Cloud Logging...
+                    </div>
+                  ) : (
+                    <pre className="max-h-60 overflow-auto whitespace-pre-wrap rounded border border-rudraksha/20 bg-masi p-3 font-telemetry text-[11px] text-shweta">
+                      {logData?.logs || 'No log lines returned yet. Tap View Log again in a few seconds.'}
+                    </pre>
+                  )}
+
+                  {diagnosis && (
+                    <div className="rounded border border-sage/40 bg-shweta p-3 text-xs space-y-2">
+                      <div className="font-telemetry text-[11px] font-bold uppercase text-sage">
+                        Diagnosis &amp; Proposed Fix
+                      </div>
+                      <div className="text-masi">
+                        <strong>Summary:</strong> {diagnosis.summary}
+                      </div>
+                      <div className="text-rudraksha">
+                        <strong>Root Cause:</strong> {diagnosis.rootCause}
+                      </div>
+                      {diagnosis.manualSteps && (
+                        <div className="text-rudraksha">
+                          <strong>Steps:</strong> {diagnosis.manualSteps}
+                        </div>
+                      )}
+                      {diagnosis.suggestedFix && (
+                        <div className="rounded border border-rudraksha/20 bg-vibhuti/50 p-2.5 space-y-2">
+                          <div className="font-telemetry text-[10px] text-masi">
+                            <strong>Patch Target:</strong> {diagnosis.suggestedFix.repo} →{' '}
+                            <code>{diagnosis.suggestedFix.branch}</code> ({diagnosis.suggestedFix.path})
+                          </div>
+                          <div className="flex flex-wrap gap-2">
+                            <button
+                              type="button"
+                              disabled={applyingFix || killSwitchActive}
+                              onClick={() => handleApplyFix(diagnosis, true)}
+                              className="inline-flex items-center gap-1 rounded bg-masi px-3 py-1.5 font-telemetry text-[10px] font-bold uppercase text-shweta hover:bg-terracotta disabled:opacity-50"
+                            >
+                              {applyingFix ? <Loader2 className="h-3 w-3 animate-spin" /> : <Rocket className="h-3 w-3" />}
+                              Approve, Commit to {diagnosis.suggestedFix.branch} &amp; Rerun
+                            </button>
+                            <button
+                              type="button"
+                              disabled={applyingFix || killSwitchActive}
+                              onClick={() => handleApplyFix(diagnosis, false)}
+                              className="inline-flex items-center gap-1 rounded border border-rudraksha/30 bg-shweta px-3 py-1.5 font-telemetry text-[10px] font-bold uppercase text-masi hover:border-sage disabled:opacity-50"
+                            >
+                              Commit to Branch Only
+                            </button>
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </div>
+              )}
             </div>
           )}
 
@@ -569,8 +781,18 @@ export const AgentsModal: React.FC<AgentsModalProps> = ({
                   1-Tap Cloud Build Deployments (Zero Cloud Shell)
                 </div>
                 <p className="mt-1 text-rudraksha">
-                  Triggers Google Cloud Build directly from Yantra Command with a clean-build gate before deploying to Cloud Run.
+                  Triggers Google Cloud Build directly from Yantra Command with a clean-build gate before deploying to Cloud Run. Inspect logs, copy them, or run Diagnose &amp; Fix right here without opening GCP Console.
                 </p>
+                <label className="mt-2.5 flex cursor-pointer items-center gap-2 rounded border border-rudraksha/20 bg-shweta px-2.5 py-1.5 font-telemetry text-[11px] text-masi">
+                  <input
+                    type="checkbox"
+                    checked={autoHealEnabled}
+                    onChange={(e) => setAutoHealEnabled(e.target.checked)}
+                  />
+                  <span>
+                    <strong>Autonomous Self-Heal</strong> (Night / Offline mode — OFF by default; auto-commits fix to <code>agent/*</code> &amp; retries up to 3x)
+                  </span>
+                </label>
               </div>
 
               <div className="grid gap-3 sm:grid-cols-3">
@@ -650,13 +872,21 @@ export const AgentsModal: React.FC<AgentsModalProps> = ({
                           {d.status}
                         </span>
                       </div>
-                      <div className="flex items-center gap-2">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => handleViewBuildLogs(d)}
+                          className="inline-flex items-center gap-1 rounded bg-masi px-2 py-0.5 text-[10px] font-bold text-shweta hover:bg-terracotta"
+                        >
+                          <Terminal className="h-3 w-3" />
+                          View Log
+                        </button>
                         <button
                           type="button"
                           onClick={() => handleRefreshBuildStatus(d.buildId)}
                           className="rounded border border-rudraksha/25 px-2 py-0.5 text-[10px] text-masi hover:border-sage"
                         >
-                          Check Status
+                          Status
                         </button>
                         {d.logUrl && (
                           <a
@@ -664,8 +894,9 @@ export const AgentsModal: React.FC<AgentsModalProps> = ({
                             target="_blank"
                             rel="noreferrer"
                             className="inline-flex items-center gap-1 text-[10px] font-bold text-sage hover:underline"
+                            title="Open in GCP Console"
                           >
-                            Logs <ExternalLink className="h-3 w-3" />
+                            GCP <ExternalLink className="h-3 w-3" />
                           </a>
                         )}
                       </div>
@@ -673,6 +904,111 @@ export const AgentsModal: React.FC<AgentsModalProps> = ({
                   ))
                 )}
               </div>
+
+              {/* In-App Build Log Viewer, Copy & Diagnose/Fix Panel */}
+              {activeLogBuild && (
+                <div className="rounded-lg border border-rudraksha/30 bg-vibhuti/60 p-3 space-y-2.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-1.5 font-telemetry text-xs font-bold text-masi">
+                      <Terminal className="h-4 w-4 text-terracotta" />
+                      Build Log: {activeLogBuild.target} ({activeLogBuild.buildId.slice(0, 8)})
+                      {logData && (
+                        <span className="rounded bg-shweta px-1.5 py-0.5 text-[10px] text-rudraksha">
+                          {logData.status} • {logData.lineCount} lines
+                        </span>
+                      )}
+                    </div>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <button
+                        type="button"
+                        disabled={!logData?.logs}
+                        onClick={handleCopyLogs}
+                        className="inline-flex items-center gap-1 rounded border border-rudraksha/25 bg-shweta px-2.5 py-1 font-telemetry text-[10px] font-bold text-masi hover:border-sage disabled:opacity-50"
+                      >
+                        {copiedLog ? <Check className="h-3 w-3 text-sage" /> : <Copy className="h-3 w-3" />}
+                        {copiedLog ? 'Copied!' : 'Copy Log'}
+                      </button>
+                      <button
+                        type="button"
+                        disabled={!logData?.logs || diagnosing || killSwitchActive}
+                        onClick={handleDiagnoseLog}
+                        className="inline-flex items-center gap-1 rounded bg-terracotta px-2.5 py-1 font-telemetry text-[10px] font-bold uppercase text-shweta hover:opacity-90 disabled:opacity-50"
+                      >
+                        {diagnosing ? <Loader2 className="h-3 w-3 animate-spin" /> : <Wrench className="h-3 w-3" />}
+                        {diagnosing ? 'Diagnosing...' : 'Diagnose & Propose Fix'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setActiveLogBuild(null);
+                          setLogData(null);
+                          setDiagnosis(null);
+                        }}
+                        className="rounded border border-rudraksha/25 bg-shweta p-1 text-masi hover:border-terracotta"
+                      >
+                        <X className="h-3 w-3" />
+                      </button>
+                    </div>
+                  </div>
+
+                  {loadingLogs ? (
+                    <div className="flex items-center gap-2 py-4 font-telemetry text-xs text-rudraksha">
+                      <Loader2 className="h-4 w-4 animate-spin" />
+                      Fetching logs from Google Cloud Logging...
+                    </div>
+                  ) : (
+                    <pre className="max-h-60 overflow-auto whitespace-pre-wrap rounded border border-rudraksha/20 bg-masi p-3 font-telemetry text-[11px] text-shweta">
+                      {logData?.logs || 'No log lines returned yet. Tap View Log again in a few seconds.'}
+                    </pre>
+                  )}
+
+                  {diagnosis && (
+                    <div className="rounded border border-sage/40 bg-shweta p-3 text-xs space-y-2">
+                      <div className="font-telemetry text-[11px] font-bold uppercase text-sage">
+                        Diagnosis &amp; Proposed Fix
+                      </div>
+                      <div className="text-masi">
+                        <strong>Summary:</strong> {diagnosis.summary}
+                      </div>
+                      <div className="text-rudraksha">
+                        <strong>Root Cause:</strong> {diagnosis.rootCause}
+                      </div>
+                      {diagnosis.manualSteps && (
+                        <div className="text-rudraksha">
+                          <strong>Steps:</strong> {diagnosis.manualSteps}
+                        </div>
+                      )}
+                      {diagnosis.suggestedFix && (
+                        <div className="rounded border border-rudraksha/20 bg-vibhuti/50 p-2.5 space-y-2">
+                          <div className="font-telemetry text-[10px] text-masi">
+                            <strong>Patch Target:</strong> {diagnosis.suggestedFix.repo} →{' '}
+                            <code>{diagnosis.suggestedFix.branch}</code> ({diagnosis.suggestedFix.path})
+                          </div>
+                          <div className="flex flex-wrap gap-2">
+                            <button
+                              type="button"
+                              disabled={applyingFix || killSwitchActive}
+                              onClick={() => handleApplyFix(diagnosis, true)}
+                              className="inline-flex items-center gap-1 rounded bg-masi px-3 py-1.5 font-telemetry text-[10px] font-bold uppercase text-shweta hover:bg-terracotta disabled:opacity-50"
+                            >
+                              {applyingFix ? <Loader2 className="h-3 w-3 animate-spin" /> : <Rocket className="h-3 w-3" />}
+                              Approve, Commit to {diagnosis.suggestedFix.branch} &amp; Rerun
+                            </button>
+                            <button
+                              type="button"
+                              disabled={applyingFix || killSwitchActive}
+                              onClick={() => handleApplyFix(diagnosis, false)}
+                              className="inline-flex items-center gap-1 rounded border border-rudraksha/30 bg-shweta px-3 py-1.5 font-telemetry text-[10px] font-bold uppercase text-masi hover:border-sage disabled:opacity-50"
+                            >
+                              Commit to Branch Only
+                            </button>
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </div>
+              )}
             </div>
           )}
         </div>

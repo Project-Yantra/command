@@ -17,6 +17,8 @@ export interface GuardrailsStatus {
   policy: ToolPolicyConfig;
   agentOverrides: Record<string, Partial<ToolPolicyConfig>>;
   projectOverrides: Record<string, Partial<ToolPolicyConfig>>;
+  autoHealOnFailure: boolean;
+  autoHealMaxRetries: number;
   secretScannerEnabled: boolean;
   branchOnlyEnforced: boolean;
 }
@@ -91,7 +93,36 @@ export interface CloudDeployRecord {
   branch: string;
   status: string;
   logUrl: string;
+  autoHeal?: boolean;
+  retryAttempt?: number;
   createdAt: string;
+}
+
+export interface DeployLogsResponse {
+  ok: boolean;
+  buildId: string;
+  status: string;
+  logUrl: string;
+  source: 'cloud-logging' | 'gcs-bucket' | 'empty';
+  lineCount: number;
+  logs: string;
+}
+
+export interface DeploySuggestedFix {
+  repo: string;
+  branch: string;
+  path: string;
+  content: string;
+  message: string;
+}
+
+export interface DeployDiagnosisResult {
+  ok: boolean;
+  buildId: string;
+  summary: string;
+  rootCause: string;
+  manualSteps: string;
+  suggestedFix: DeploySuggestedFix | null;
 }
 
 async function controlFetch<T>(url: string, init: RequestInit = {}): Promise<T> {
@@ -222,9 +253,22 @@ export function generateMorningReport(): Promise<MorningReportResponse> {
   return controlFetch('/api/factory/morning-report', { method: 'POST' });
 }
 
+export function updateAutoHealConfig(params: {
+  autoHealOnFailure: boolean;
+  autoHealMaxRetries?: number;
+}): Promise<GuardrailsStatus> {
+  return controlFetch('/api/guardrails/auto-heal', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(params),
+  });
+}
+
 export function triggerCloudDeploy(params: {
   target: DeployTarget;
   branch?: string;
+  autoHeal?: boolean;
+  retryAttempt?: number;
 }): Promise<{
   ok: boolean;
   deploy: CloudDeployRecord;
@@ -252,5 +296,47 @@ export function getCloudDeployStatus(buildId: string): Promise<{
 }> {
   return controlFetch(`/api/deploy/status/${encodeURIComponent(buildId)}`, {
     method: 'GET',
+  });
+}
+
+export function fetchCloudDeployLogs(buildId: string): Promise<DeployLogsResponse> {
+  return controlFetch(`/api/deploy/logs/${encodeURIComponent(buildId)}`, {
+    method: 'GET',
+  });
+}
+
+export function diagnoseDeployFailure(params: {
+  buildId: string;
+  target: DeployTarget;
+  branch: string;
+  logs: string;
+}): Promise<DeployDiagnosisResult> {
+  return controlFetch('/api/deploy/diagnose', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(params),
+  });
+}
+
+export function applyDeployFixAndRerun(params: {
+  buildId: string;
+  target: DeployTarget;
+  repo: string;
+  branch: string;
+  path: string;
+  content: string;
+  message: string;
+  rerun: boolean;
+  retryAttempt?: number;
+}): Promise<{
+  ok: boolean;
+  commit?: { branch: string; path: string; commitSha: string; commitUrl: string };
+  rerunDeploy?: CloudDeployRecord | null;
+  notice?: string;
+}> {
+  return controlFetch('/api/deploy/apply-fix', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(params),
   });
 }

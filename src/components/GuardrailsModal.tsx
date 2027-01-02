@@ -10,6 +10,7 @@ import {
   runFreshReviewer,
   toggleKillSwitch,
   ToolPolicyConfig,
+  updateAutoHealConfig,
   updateToolPolicy,
 } from '../lib/guardrailsBridge';
 import {
@@ -141,6 +142,23 @@ export const GuardrailsModal: React.FC<GuardrailsModalProps> = ({
       setAuditEntries(aRes.entries || []);
     } catch (e: unknown) {
       setError(e instanceof Error ? e.message : 'Failed to update policy');
+    }
+  };
+
+  const handleToggleAutoHeal = async () => {
+    if (!status) return;
+    setError(null);
+    try {
+      const next = !status.autoHealOnFailure;
+      const updated = await updateAutoHealConfig({
+        autoHealOnFailure: next,
+        autoHealMaxRetries: status.autoHealMaxRetries || 3,
+      });
+      setStatus(updated);
+      const aRes = await listAuditLog();
+      setAuditEntries(aRes.entries || []);
+    } catch (e: unknown) {
+      setError(e instanceof Error ? e.message : 'Failed to update Auto-Heal setting');
     }
   };
 
@@ -294,6 +312,34 @@ export const GuardrailsModal: React.FC<GuardrailsModalProps> = ({
                   <p className="mt-1 text-xs text-rudraksha">
                     Agent commits are restricted to <code>agent/*</code> and <code>night/*</code> branches. Direct pushes to <code>main</code> are permanently hard-denied.
                   </p>
+                </div>
+              </div>
+
+              {/* Autonomous Self-Heal Toggle (Default OFF) */}
+              <div className="rounded-lg border border-rudraksha/25 bg-vibhuti/50 p-3.5">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <div className="font-telemetry text-xs font-bold uppercase text-masi">
+                      Autonomous Build Self-Heal (Night / Offline Runs):{' '}
+                      <span className={status.autoHealOnFailure ? 'text-terracotta' : 'text-sage'}>
+                        {status.autoHealOnFailure ? 'ON (OPT-IN)' : 'OFF (SUPERVISED DEFAULT)'}
+                      </span>
+                    </div>
+                    <p className="mt-1 text-xs text-rudraksha">
+                      When OFF, failed builds wait for you to inspect logs and approve fixes. When ON, Command diagnoses failed logs, commits fixes to an <code>agent/*</code> branch (never <code>main</code>), and retries up to {status.autoHealMaxRetries || 3} times.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={handleToggleAutoHeal}
+                    className={`rounded px-3.5 py-1.5 font-telemetry text-xs font-bold uppercase text-shweta ${
+                      status.autoHealOnFailure
+                        ? 'bg-terracotta hover:opacity-90'
+                        : 'bg-masi hover:bg-sage'
+                    }`}
+                  >
+                    {status.autoHealOnFailure ? 'Switch to Supervised' : 'Enable Auto-Heal'}
+                  </button>
                 </div>
               </div>
 

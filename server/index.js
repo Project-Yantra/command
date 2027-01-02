@@ -12,7 +12,7 @@ const DIST_DIR = path.resolve(__dirname, '..', 'dist');
 
 const app = express();
 const PORT = parseInt(process.env.PORT || '8080', 10);
-const APP_VERSION = '3.2.0';
+const APP_VERSION = '3.2.1';
 const DEFAULT_HARNESS = 'antigravity';
 const ALLOWED_STATUSES = new Set(['queued', 'running', 'completed', 'failed']);
 
@@ -2298,6 +2298,8 @@ async function getUserControls(email) {
       policy: { ...DEFAULT_TOOL_POLICY },
       agentOverrides: {},
       projectOverrides: {},
+      autoHealOnFailure: false,
+      autoHealMaxRetries: 3,
     };
   }
   const d = snap.data() || {};
@@ -2308,6 +2310,8 @@ async function getUserControls(email) {
     policy: { ...DEFAULT_TOOL_POLICY, ...(d.policy || {}), pushMainBranch: 'DENY' },
     agentOverrides: d.agentOverrides || {},
     projectOverrides: d.projectOverrides || {},
+    autoHealOnFailure: Boolean(d.autoHealOnFailure),
+    autoHealMaxRetries: Math.max(1, Math.min(3, Number(d.autoHealMaxRetries) || 3)),
   };
 }
 
@@ -2856,7 +2860,7 @@ app.post('/api/deploy/trigger', async (req, res) => {
           name: 'node:20-slim',
           dir: '/workspace/repo',
           entrypoint: 'bash',
-          args: ['-c', 'npm ci && npm run build'],
+          args: ['-c', 'if [ -f package-lock.json ]; then npm ci; else npm install --no-audit --no-fund; fi && npm run build'],
         },
         {
           name: 'gcr.io/google.com/cloudsdktool/cloud-sdk:slim',
@@ -2945,6 +2949,8 @@ app.post('/api/deploy/trigger', async (req, res) => {
     const status = buildObj.status || 'QUEUED';
     const createdAt = new Date().toISOString();
 
+    const autoHeal = typeof req.body?.autoHeal === 'boolean' ? req.body.autoHeal : Boolean(ctrl.autoHealOnFailure);
+    const retryAttempt = Math.max(0, Math.min(3, Number(req.body?.retryAttempt) || 0));
     const record = {
       buildId,
       owner: user.email,
@@ -2952,6 +2958,8 @@ app.post('/api/deploy/trigger', async (req, res) => {
       branch,
       status,
       logUrl,
+      autoHeal,
+      retryAttempt,
       createdAt,
       updatedAt: createdAt,
     };
@@ -3025,6 +3033,310 @@ app.post('/api/agents', async (req, res) => {
     res.status(201).json({ ok: true, agent });
   } catch (err) {
     res.status(500).json({ error: 'Failed to register agent', detail: err.message });
+  }
+});
+
+
+// ============================================================================
+// v3.2.1: Autonomous Self-Heal Toggle, In-App Build Log Viewer & Debug Loop
+// ============================================================================
+
+app.post('/api/guardrails/auto-heal', async (req, res) => {
+  try {
+    const user = getIapUser(req);
+    const autoHealOnFailure = Boolean(req.body?.autoHealOnFailure);
+    const autoHealMaxRetries = Math.max(1, Math.min(3, Number(req.body?.autoHealMaxRetries) || 3));
+    const updatedAt = new Date().toISOString();
+    await db.collection(CONTROLS_COL).doc(getWorkspaceDocId(user.email)).set(
+      { owner: user.email, autoHealOnFailure, autoHealMaxRetries, updatedAt },
+      { merge: true }
+    );
+    await logAuditEvent(
+      user.email,
+      'AUTO_HEAL_UPDATED',
+      'INFO',
+      `autoHealOnFailure=${autoHealOnFailure}, maxRetries=${autoHealMaxRetries}`
+    );
+    const fresh = await getUserControls(user.email);
+    res.json({ ok: true, ...fresh, secretScannerEnabled: true, branchOnlyEnforced: true });
+  } catch (err) {
+    res.status(500).json({ error: 'Failed to update auto-heal setting', detail: err.message });
+  }
+});
+
+app.get('/api/deploy/logs/:buildId', async (req, res) => {
+  try {
+    const projectId = await resolveGcpProjectId();
+    if (!projectId) return res.status(503).json({ error: 'GCP_PROJECT_ID not resolved' });
+    const accessToken = await getGcpAccessToken();
+    const { buildId } = req.params;
+
+    // 1. Fetch build metadata (status, logUrl, logsBucket)
+    const cbUrl = `https://cloudbuild.googleapis.com/v1/projects/${encodeURIComponent(projectId)}/builds/${encodeURIComponent(buildId)}`;
+    const cbRes = await fetch(cbUrl, { headers: { Authorization: `Bearer ${accessToken}` } });
+    let status = 'UNKNOWN';
+    let logUrl = '';
+    let logsBucket = '';
+    if (cbRes.ok) {
+      const cbData = await cbRes.json();
+      status = cbData.status || status;
+      logUrl = cbData.logUrl || '';
+      logsBucket = cbData.logsBucket || '';
+      await db.collection(DEPLOYS_COL).doc(buildId).set({ status, logUrl, updatedAt: new Date().toISOString() }, { merge: true });
+    }
+
+    // 2. Fetch log lines from Google Cloud Logging REST API v2 (entries:list)
+    let logLines = [];
+    let source = 'empty';
+    try {
+      const logRes = await fetch('https://logging.googleapis.com/v2/entries:list', {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${accessToken}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          resourceNames: [`projects/${projectId}`],
+          filter: `resource.type="build" AND resource.labels.build_id="${buildId}"`,
+          orderBy: 'timestamp desc',
+          pageSize: 300,
+        }),
+      });
+      if (logRes.ok) {
+        const logJson = await logRes.json();
+        const entries = Array.isArray(logJson.entries) ? logJson.entries.reverse() : [];
+        for (const e of entries) {
+          const line = e.textPayload || (e.jsonPayload ? JSON.stringify(e.jsonPayload) : '');
+          if (line) logLines.push(line);
+        }
+        if (logLines.length > 0) source = 'cloud-logging';
+      }
+    } catch {
+      // Fallback to GCS bucket below
+    }
+
+    // 3. Fallback: read log-<buildId>.txt directly from logsBucket if Cloud Logging returned empty
+    if (logLines.length === 0 && logsBucket) {
+      try {
+        const cleanBucket = logsBucket.replace(/^gs:\/\//, '').split('/')[0];
+        const objName = encodeURIComponent(`log-${buildId}.txt`);
+        const gcsRes = await fetch(
+          `https://storage.googleapis.com/storage/v1/b/${encodeURIComponent(cleanBucket)}/o/${objName}?alt=media`,
+          { headers: { Authorization: `Bearer ${accessToken}` } }
+        );
+        if (gcsRes.ok) {
+          const txt = await gcsRes.text();
+          logLines = txt.split('\n');
+          if (logLines.length > 0) source = 'gcs-bucket';
+        }
+      } catch {
+        // ignore fallback error
+      }
+    }
+
+    const combinedLogs = logLines.slice(-250).join('\n');
+    res.json({
+      ok: true,
+      buildId,
+      status,
+      logUrl,
+      source,
+      lineCount: logLines.length,
+      logs: combinedLogs,
+    });
+  } catch (err) {
+    res.status(500).json({ error: 'Failed to fetch build logs', detail: err.message });
+  }
+});
+
+app.post('/api/deploy/diagnose', async (req, res) => {
+  try {
+    const user = getIapUser(req);
+    const ctrl = await getUserControls(user.email);
+    if (ctrl.stopAll) {
+      return res.status(423).json({ error: 'Guardrail: STOP kill switch is active.' });
+    }
+    if (!GEMINI_API_KEY) {
+      return res.status(400).json({ error: 'GEMINI_API_KEY is not configured on Cloud Run.' });
+    }
+    const { buildId = '', target = 'command', branch = 'main', logs = '' } = req.body || {};
+    if (!String(logs).trim()) {
+      return res.status(400).json({ error: 'Missing build logs to diagnose.' });
+    }
+
+    const repoSlug = `${GITHUB_DEFAULT_OWNER}/${GITHUB_DEFAULT_REPO}`;
+    const safeAgentBranch = `agent/fix-${String(buildId || Date.now()).slice(0, 8)}`;
+
+    const prompt = `You are Yantra Command's build debugger. Analyze this Google Cloud Build log for target "${target}" (repo: ${repoSlug}, branch: ${branch}).
+Return ONLY valid JSON (no markdown fences) matching this schema:
+{
+  "summary": "1-sentence diagnosis",
+  "rootCause": "exact failing step and error",
+  "manualSteps": "concise steps if no single-file patch applies",
+  "suggestedFix": null OR {
+    "repo": "${repoSlug}",
+    "branch": "${safeAgentBranch}",
+    "path": "relative/path/to/file",
+    "content": "full updated file content if confident",
+    "message": "fix(build): short commit message"
+  }
+}
+Important: Only populate suggestedFix if you are certain of the exact full file content to fix the error; otherwise set suggestedFix to null and put clear instructions in manualSteps. Never target branch main.
+
+BUILD LOG:
+${String(logs).slice(-16000)}`;
+
+    const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
+      GEMINI_MODEL
+    )}:generateContent?key=${encodeURIComponent(GEMINI_API_KEY)}`;
+    const apiRes = await fetch(endpoint, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ contents: [{ role: 'user', parts: [{ text: prompt }] }] }),
+    });
+    if (!apiRes.ok) {
+      const errTxt = await apiRes.text();
+      throw new Error(`Gemini API ${apiRes.status}: ${errTxt.slice(0, 200)}`);
+    }
+    const data = await apiRes.json();
+    const rawText = (data?.candidates?.[0]?.content?.parts || [])
+      .map((p) => p.text || '')
+      .join('\n')
+      .trim()
+      .replace(/^```json\s*/i, '')
+      .replace(/^```\s*/i, '')
+      .replace(/```$/i, '')
+      .trim();
+
+    let parsed;
+    try {
+      parsed = JSON.parse(rawText);
+    } catch {
+      parsed = {
+        summary: 'Analyzed build failure log.',
+        rootCause: rawText.slice(0, 600),
+        manualSteps: 'Review the root cause above and apply the fix.',
+        suggestedFix: null,
+      };
+    }
+
+    // Enforce agent/* branch on any proposed fix
+    if (parsed.suggestedFix && parsed.suggestedFix.path && parsed.suggestedFix.content) {
+      const b = String(parsed.suggestedFix.branch || safeAgentBranch);
+      parsed.suggestedFix.branch = b.startsWith('agent/') || b.startsWith('night/') ? b : safeAgentBranch;
+      parsed.suggestedFix.repo = parsed.suggestedFix.repo || repoSlug;
+    } else {
+      parsed.suggestedFix = null;
+    }
+
+    await logAuditEvent(user.email, 'DEPLOY_DIAGNOSED', 'INFO', `${buildId}: ${String(parsed.summary || '').slice(0, 120)}`);
+    res.json({
+      ok: true,
+      buildId,
+      summary: parsed.summary || 'Diagnosis complete.',
+      rootCause: parsed.rootCause || '',
+      manualSteps: parsed.manualSteps || '',
+      suggestedFix: parsed.suggestedFix,
+    });
+  } catch (err) {
+    res.status(500).json({ error: 'Deploy diagnosis failed', detail: err.message });
+  }
+});
+
+app.post('/api/deploy/apply-fix', async (req, res) => {
+  try {
+    const user = getIapUser(req);
+    const ctrl = await getUserControls(user.email);
+    if (ctrl.stopAll) {
+      await logAuditEvent(user.email, 'DEPLOY_APPLY_FIX', 'BLOCKED', 'Kill switch active');
+      return res.status(423).json({ error: 'Guardrail: STOP kill switch is active.' });
+    }
+    const {
+      buildId = '',
+      target = 'command',
+      repo = `${GITHUB_DEFAULT_OWNER}/${GITHUB_DEFAULT_REPO}`,
+      branch = '',
+      path: filePath = '',
+      content = '',
+      message = 'fix(build): automated build repair',
+      rerun = false,
+      retryAttempt = 1,
+    } = req.body || {};
+
+    if (retryAttempt > (ctrl.autoHealMaxRetries || 3)) {
+      await logAuditEvent(user.email, 'DEPLOY_APPLY_FIX', 'BLOCKED', `Exceeded max retries (${ctrl.autoHealMaxRetries || 3})`);
+      return res.status(400).json({ error: `Max auto-heal retries (${ctrl.autoHealMaxRetries || 3}) reached. Parked for manual review.` });
+    }
+
+    const commit = await commitFileToAgentBranch({
+      userEmail: user.email,
+      repo,
+      branch,
+      path: filePath,
+      content,
+      message,
+    });
+    if (!commit.ok) {
+      return res.status(400).json({ error: commit.error || 'Branch commit failed' });
+    }
+
+    await logAuditEvent(user.email, 'DEPLOY_FIX_COMMITTED', 'ALLOWED', `${commit.path} → ${commit.branch}`);
+
+    let rerunDeploy = null;
+    if (rerun) {
+      const projectId = await resolveGcpProjectId();
+      const accessToken = await getGcpAccessToken();
+      const ghToken = getGitHubToken();
+      const cloneScript = ghToken
+        ? `git clone --depth 1 --branch ${commit.branch} "https://x-access-token:${ghToken}@github.com/${repo}.git" /workspace/repo`
+        : `git clone --depth 1 --branch ${commit.branch} "https://github.com/${repo}.git" /workspace/repo`;
+
+      const steps = [
+        { name: 'gcr.io/cloud-builders/git', entrypoint: 'bash', args: ['-c', cloneScript] },
+        {
+          name: 'node:20-slim',
+          dir: '/workspace/repo',
+          entrypoint: 'bash',
+          args: ['-c', 'if [ -f package-lock.json ]; then npm ci; else npm install --no-audit --no-fund; fi && npm run build'],
+        },
+      ];
+
+      const cbRes = await fetch(`https://cloudbuild.googleapis.com/v1/projects/${encodeURIComponent(projectId)}/builds`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${accessToken}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ steps, timeout: '900s', tags: ['yantra-command', 'auto-heal-verify'] }),
+      });
+      if (cbRes.ok) {
+        const cbData = await cbRes.json();
+        const b = cbData?.metadata?.build || cbData || {};
+        const newId = b.id || `bld_${Date.now()}`;
+        rerunDeploy = {
+          buildId: newId,
+          owner: user.email,
+          target,
+          branch: commit.branch,
+          status: b.status || 'QUEUED',
+          logUrl: b.logUrl || '',
+          autoHeal: true,
+          retryAttempt,
+          createdAt: new Date().toISOString(),
+          updatedAt: new Date().toISOString(),
+        };
+        await db.collection(DEPLOYS_COL).doc(newId).set(rerunDeploy);
+        await logAuditEvent(user.email, 'DEPLOY_FIX_RERUN', 'ALLOWED', `Build ${newId} verifying ${commit.branch}`);
+      }
+    }
+
+    res.json({
+      ok: true,
+      commit,
+      rerunDeploy,
+      notice: rerunDeploy
+        ? `Committed fix to ${commit.branch} and triggered verification build ${rerunDeploy.buildId}.`
+        : `Committed fix to ${commit.branch} (${commit.path}).`,
+    });
+  } catch (err) {
+    res.status(500).json({ error: 'Apply fix failed', detail: err.message });
   }
 });
 
