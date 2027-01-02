@@ -1,15 +1,22 @@
 import React, { useEffect, useState } from 'react';
 import {
   deleteWarmMemoryDoc,
+  getWarmMemoryDoc,
   importChatbotMemory,
   indexWarmMemory,
   listWarmMemoryDocs,
   searchWarmMemory,
   WarmMemoryDocSummary,
+  WarmMemoryFullDoc,
   WarmMemoryHit,
 } from '../lib/warmMemoryBridge';
 import {
+  ArrowLeft,
+  Check,
+  Copy,
   Database,
+  Download,
+  Eye,
   Loader2,
   PlusCircle,
   RefreshCw,
@@ -101,6 +108,78 @@ export const WarmMemoryModal: React.FC<WarmMemoryModalProps> = ({ onClose }) => 
   // Docs list state
   const [docs, setDocs] = useState<WarmMemoryDocSummary[]>([]);
   const [loadingDocs, setLoadingDocs] = useState(false);
+  const [viewingDoc, setViewingDoc] = useState<WarmMemoryFullDoc | null>(null);
+  const [busyDocId, setBusyDocId] = useState<string | null>(null);
+  const [copiedId, setCopiedId] = useState<string | null>(null);
+
+  const buildMarkdownExport = (full: WarmMemoryFullDoc): string => {
+    const body = (full.stitchedContent || full.content || '').trim();
+    if (body.startsWith('#')) return body + '\n';
+    return `# ${full.title}\n\n> Project: ${full.project} • Indexed: ${full.createdAt}\n\n${body}\n`;
+  };
+
+  const slugifyFilename = (title: string): string => {
+    const base = title
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-+|-+$/g, '')
+      .slice(0, 70);
+    return `${base || 'warm-memory-doc'}.md`;
+  };
+
+  const triggerMarkdownDownload = (full: WarmMemoryFullDoc) => {
+    const md = buildMarkdownExport(full);
+    const blob = new Blob([md], { type: 'text/markdown;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = slugifyFilename(full.title);
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+  };
+
+  const handleViewFull = async (docId: string) => {
+    setBusyDocId(docId);
+    setError(null);
+    try {
+      const full = await getWarmMemoryDoc(docId);
+      setViewingDoc(full);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to load full document');
+    } finally {
+      setBusyDocId(null);
+    }
+  };
+
+  const handleCopyFull = async (docId: string, preloaded?: WarmMemoryFullDoc) => {
+    setBusyDocId(docId);
+    setError(null);
+    try {
+      const full = preloaded || (await getWarmMemoryDoc(docId));
+      await navigator.clipboard.writeText(buildMarkdownExport(full));
+      setCopiedId(docId);
+      setTimeout(() => setCopiedId((prev) => (prev === docId ? null : prev)), 2000);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to copy document');
+    } finally {
+      setBusyDocId(null);
+    }
+  };
+
+  const handleDownloadFull = async (docId: string, preloaded?: WarmMemoryFullDoc) => {
+    setBusyDocId(docId);
+    setError(null);
+    try {
+      const full = preloaded || (await getWarmMemoryDoc(docId));
+      triggerMarkdownDownload(full);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to download document');
+    } finally {
+      setBusyDocId(null);
+    }
+  };
   const [deletingId, setDeletingId] = useState<string | null>(null);
 
   const loadDocs = async () => {
@@ -489,6 +568,55 @@ export const WarmMemoryModal: React.FC<WarmMemoryModalProps> = ({ onClose }) => 
           )}
 
           {tab === 'DOCS' && (
+            viewingDoc ? (
+              <div className="space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-rudraksha/20 pb-2.5">
+                  <button
+                    onClick={() => setViewingDoc(null)}
+                    className="inline-flex items-center gap-1 rounded border border-rudraksha/25 bg-shweta px-2.5 py-1 font-telemetry text-[11px] font-bold text-masi hover:border-terracotta"
+                  >
+                    <ArrowLeft className="h-3.5 w-3.5" />
+                    Back to Chunks
+                  </button>
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      onClick={() => handleCopyFull(viewingDoc.docId, viewingDoc)}
+                      className="inline-flex items-center gap-1 rounded border border-rudraksha/25 bg-shweta px-2.5 py-1 font-telemetry text-[11px] font-bold text-masi hover:border-sage hover:text-sage"
+                    >
+                      {copiedId === viewingDoc.docId ? (
+                        <Check className="h-3.5 w-3.5 text-sage" />
+                      ) : (
+                        <Copy className="h-3.5 w-3.5" />
+                      )}
+                      {copiedId === viewingDoc.docId ? 'Copied' : 'Copy MD'}
+                    </button>
+                    <button
+                      onClick={() => handleDownloadFull(viewingDoc.docId, viewingDoc)}
+                      className="inline-flex items-center gap-1 rounded bg-masi px-3 py-1 font-telemetry text-[11px] font-bold text-shweta hover:bg-terracotta"
+                    >
+                      <Download className="h-3.5 w-3.5" />
+                      Download .md
+                    </button>
+                  </div>
+                </div>
+
+                <div className="rounded border border-rudraksha/20 bg-vibhuti/40 p-3">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <h3 className="font-serif text-base font-bold text-masi">{viewingDoc.title}</h3>
+                    <span className="rounded bg-sage/15 px-1.5 py-0.5 font-telemetry text-[10px] font-bold text-sage">
+                      {viewingDoc.project}
+                    </span>
+                    <span className="font-telemetry text-[10px] text-rudraksha">
+                      Stitched {viewingDoc.chunksStitched}/{viewingDoc.totalChunks} chunk(s) • {(viewingDoc.stitchedContent || '').length.toLocaleString()} chars
+                    </span>
+                  </div>
+                </div>
+
+                <pre className="max-h-[52vh] overflow-y-auto whitespace-pre-wrap break-words rounded border border-rudraksha/25 bg-shweta p-4 font-mono text-xs leading-relaxed text-masi">
+                  {viewingDoc.stitchedContent || viewingDoc.content}
+                </pre>
+              </div>
+            ) : (
             <div className="space-y-3">
               <div className="flex items-center justify-between">
                 <span className="font-telemetry text-xs text-rudraksha">
@@ -536,23 +664,59 @@ export const WarmMemoryModal: React.FC<WarmMemoryModalProps> = ({ onClose }) => 
                           {doc.preview}
                         </p>
                       </div>
-                      <button
-                        onClick={() => handleDelete(doc.docId)}
-                        disabled={deletingId === doc.docId}
-                        className="rounded p-1.5 text-rudraksha hover:bg-agni/10 hover:text-agni disabled:opacity-40"
-                        title="Delete chunk"
-                      >
-                        {deletingId === doc.docId ? (
-                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                        ) : (
-                          <Trash2 className="h-3.5 w-3.5" />
-                        )}
-                      </button>
+                      <div className="flex shrink-0 items-center gap-1">
+                        <button
+                          onClick={() => handleViewFull(doc.docId)}
+                          disabled={busyDocId === doc.docId}
+                          className="inline-flex items-center gap-1 rounded border border-rudraksha/25 bg-shweta px-2 py-1 font-telemetry text-[10px] font-bold text-masi hover:border-terracotta disabled:opacity-40"
+                          title="View full stitched document"
+                        >
+                          {busyDocId === doc.docId ? (
+                            <Loader2 className="h-3 w-3 animate-spin" />
+                          ) : (
+                            <Eye className="h-3 w-3 text-terracotta" />
+                          )}
+                          <span className="hidden sm:inline">View</span>
+                        </button>
+                        <button
+                          onClick={() => handleCopyFull(doc.docId)}
+                          disabled={busyDocId === doc.docId}
+                          className="rounded border border-rudraksha/25 bg-shweta p-1.5 text-rudraksha hover:border-sage hover:text-sage disabled:opacity-40"
+                          title="Copy full stitched Markdown"
+                        >
+                          {copiedId === doc.docId ? (
+                            <Check className="h-3.5 w-3.5 text-sage" />
+                          ) : (
+                            <Copy className="h-3.5 w-3.5" />
+                          )}
+                        </button>
+                        <button
+                          onClick={() => handleDownloadFull(doc.docId)}
+                          disabled={busyDocId === doc.docId}
+                          className="rounded border border-rudraksha/25 bg-shweta p-1.5 text-masi hover:border-terracotta hover:text-terracotta disabled:opacity-40"
+                          title="Download full stitched .md file"
+                        >
+                          <Download className="h-3.5 w-3.5" />
+                        </button>
+                        <button
+                          onClick={() => handleDelete(doc.docId)}
+                          disabled={deletingId === doc.docId}
+                          className="rounded p-1.5 text-rudraksha hover:bg-agni/10 hover:text-agni disabled:opacity-40"
+                          title="Delete chunk"
+                        >
+                          {deletingId === doc.docId ? (
+                            <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                          ) : (
+                            <Trash2 className="h-3.5 w-3.5" />
+                          )}
+                        </button>
+                      </div>
                     </div>
                   ))}
                 </div>
               )}
             </div>
+            )
           )}
         </div>
       </div>

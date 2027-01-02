@@ -12,7 +12,7 @@ const DIST_DIR = path.resolve(__dirname, '..', 'dist');
 
 const app = express();
 const PORT = parseInt(process.env.PORT || '8080', 10);
-const APP_VERSION = '3.4.0';
+const APP_VERSION = '3.4.1';
 const DEFAULT_HARNESS = 'antigravity';
 const ALLOWED_STATUSES = new Set(['queued', 'running', 'completed', 'failed']);
 
@@ -1398,6 +1398,81 @@ app.get('/api/memory/docs', async (req, res) => {
   } catch (err) {
     console.error('[GET /api/memory/docs] Error:', err.message);
     return res.status(500).json({ error: 'Failed to list warm memory docs', detail: err.message });
+  }
+});
+
+function stitchMemoryChunks(chunks) {
+  if (!Array.isArray(chunks) || chunks.length === 0) return '';
+  let stitched = String(chunks[0] || '');
+  for (let i = 1; i < chunks.length; i++) {
+    const next = String(chunks[i] || '');
+    if (!next) continue;
+    const maxOverlap = Math.min(300, stitched.length, next.length);
+    let overlapLen = 0;
+    for (let len = maxOverlap; len >= 20; len--) {
+      if (stitched.endsWith(next.slice(0, len))) {
+        overlapLen = len;
+        break;
+      }
+    }
+    stitched += overlapLen > 0 ? next.slice(overlapLen) : `\n\n${next}`;
+  }
+  return stitched;
+}
+
+/**
+ * GET /api/memory/docs/:docId
+ * Fetches full content for a Warm Memory document (stitching sibling chunks in the same batchId).
+ */
+app.get('/api/memory/docs/:docId', async (req, res) => {
+  try {
+    const user = getIapUser(req);
+    const { docId } = req.params;
+    const ref = db.collection(WARM_MEMORY_COL).doc(docId);
+    const snap = await ref.get();
+    if (!snap.exists) {
+      return res.status(404).json({ error: 'Warm memory doc not found' });
+    }
+    const base = snap.data();
+    if (base.owner !== user.email) {
+      return res.status(403).json({ error: 'Forbidden' });
+    }
+
+    let stitchedContent = String(base.content || '');
+    let chunksFound = 1;
+    if (base.batchId && Number(base.totalChunks || 1) > 1) {
+      const batchSnap = await db
+        .collection(WARM_MEMORY_COL)
+        .where('batchId', '==', base.batchId)
+        .get();
+      const siblings = batchSnap.docs
+        .map((d) => d.data())
+        .filter((d) => d.owner === user.email)
+        .sort((a, b) => Number(a.chunkIndex || 0) - Number(b.chunkIndex || 0));
+      if (siblings.length > 0) {
+        stitchedContent = stitchMemoryChunks(siblings.map((s) => s.content || ''));
+        chunksFound = siblings.length;
+      }
+    }
+
+    return res.json({
+      ok: true,
+      docId: base.docId,
+      batchId: base.batchId || '',
+      project: base.project || 'general',
+      title: base.title || 'Untitled Memory',
+      sourceType: base.sourceType || 'manual',
+      tags: Array.isArray(base.tags) ? base.tags : [],
+      chunkIndex: Number(base.chunkIndex || 0),
+      totalChunks: Number(base.totalChunks || 1),
+      chunksStitched: chunksFound,
+      content: String(base.content || ''),
+      stitchedContent,
+      createdAt: base.createdAt || '',
+    });
+  } catch (err) {
+    console.error('[GET /api/memory/docs/:docId] Error:', err.message);
+    return res.status(500).json({ error: 'Failed to load warm memory doc', detail: err.message });
   }
 });
 

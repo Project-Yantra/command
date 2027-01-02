@@ -31,6 +31,22 @@ export interface WarmMemoryDocSummary {
   createdAt: string;
 }
 
+export interface WarmMemoryFullDoc {
+  ok: boolean;
+  docId: string;
+  batchId: string;
+  project: string;
+  title: string;
+  sourceType: string;
+  tags: string[];
+  chunkIndex: number;
+  totalChunks: number;
+  chunksStitched: number;
+  content: string;
+  stitchedContent: string;
+  createdAt: string;
+}
+
 async function memoryFetch<T>(url: string, init: RequestInit = {}): Promise<T> {
   const headers = new Headers(init.headers);
   headers.set('Accept', 'application/json');
@@ -104,6 +120,12 @@ export function listWarmMemoryDocs(
 ): Promise<{ ok: boolean; count: number; docs: WarmMemoryDocSummary[] }> {
   const qs = project ? `?project=${encodeURIComponent(project)}` : '';
   return memoryFetch(`/api/memory/docs${qs}`, { method: 'GET' });
+}
+
+export function getWarmMemoryDoc(docId: string): Promise<WarmMemoryFullDoc> {
+  return memoryFetch(`/api/memory/docs/${encodeURIComponent(docId)}`, {
+    method: 'GET',
+  });
 }
 
 export function deleteWarmMemoryDoc(docId: string): Promise<{ ok: boolean; deleted: string }> {

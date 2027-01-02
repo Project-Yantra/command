@@ -20,7 +20,7 @@ import {
   UserCircle,
 } from 'lucide-react';
 
-const PLATFORM_BADGE = 'v3.4.0';
+const PLATFORM_BADGE = 'v3.4.1';
 
 interface HeaderCreditPulseProps {
   mudra: MudraState;
